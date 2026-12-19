@@ -117,6 +117,8 @@ http:
 3. Open **SLZB Offline Mirror** under **Local apps**, click **Install**, set `mirror_public_origin` (for example `https://slzb-mirror.example.com` or `https://ha.example.com/slzb-mirror`), then click **Start**.
 4. Confirm the **Log** tab shows `Configuration complete; ready for start up` and Nginx running, and that the watchdog stays healthy.
 
+> **Upgrading from app `1.0.0` or `1.1.0`:** copy the updated `slzb_mirror/` bundle to `/local_apps/slzb_mirror/`, reload the App store, and click **Rebuild** (or **Update**) on **SLZB Offline Mirror** so Supervisor rebuilds the image with app `1.1.1`. Earlier app versions ran `chmod 0755 /data` at startup, which Supervisor's AppArmor profile denies (`chmod: /data: Permission denied`) because `/data/` is intentionally read-only to the container. App `1.1.1` never modifies `/data` or `/data/options.json`, and existing cached firmware in `/data/cache/slzb` is preserved.
+
 `mirror_public_origin` must be an `https://` origin with an optional path prefix:
 
 - **Accepted:** `https://slzb-mirror.example.com`, `https://slzb-mirror.example.com:8443`, `https://ha.example.com/slzb-mirror`, `https://ha.example.com:8443/iot/slzb_mirror`.
@@ -154,6 +156,9 @@ Pre-staging both the target version and the previous version ensures updates and
 ## Persistence, backups, and sandbox
 
 - Cached firmware lives in `/data/cache/slzb` (linked from `/var/cache/nginx/slzb`) and survives app restarts, rebuilds, and updates.
+- **Cache ownership and `/data` permissions:** Supervisor bind-mounts the app's private data directory at `/data` (default `0755 root:root`) and enforces the `slzb_mirror` AppArmor profile, which grants read-only access to `/data/` and `/data/options.json` and write access only under `/data/cache/`. The entrypoint never runs `chmod` or `chown` on `/data` itself; as root (the default Supervisor and published image user model), it creates `/data/cache/slzb` (`0755 nginx:nginx`), repairs ownership of existing files inside `/data/cache/slzb` only, and links `/var/cache/nginx/slzb -> /data/cache/slzb`.
+- Keep `/data` readable and searchable by the container's `nginx` worker user (Supervisor's default `0755 root:root`). Do not tighten `/data` to `0700 root:root`: the entrypoint will not relax it, and Nginx workers (which run as `nginx`, not `root`) would be unable to traverse `/data` to read or write cached firmware.
+- Running the image directly as a non-root user (for example `docker run --user 101:101`) is supported when `/data/cache/slzb` already exists and is writable by `nginx`, and `/var/cache/nginx`, `/etc/nginx/conf.d`, and `/run` are writable (for example via tmpfs or pre-provisioned volumes). If `/data/cache/slzb` is not writable, startup fails with an explicit `18-slzb-options.sh: ERROR:` message rather than attempting to `chown` it.
 - `backup_exclude` omits `data/cache/*` and `data/*.log` from HA backups, so backups stay small.
 - No Home Assistant, Supervisor, Auth, or Docker API access; no host networking; no extra host folders mapped (`map: []`); AppArmor profile `slzb_mirror` enforced.
 - Access logs (`slzb_cache` format with `cache=$upstream_cache_status`) go to stdout/stderr and appear in the app's **Log** tab. Investigate sustained `502`/`504` or `SSL certificate verify error` entries.

@@ -1,8 +1,88 @@
 # Validation and test evidence
 
-This document summarizes what was validated for the `2026.12.2-mirror.2` release (2026-12-19), which preserves the `2026.12.2-mirror.1` baseline below, and what remains operator-verified during rollout.
+This document summarizes what was validated for the `2026.12.2-mirror.3` release (2026-12-19), which preserves the `2026.12.2-mirror.2` and `2026.12.2-mirror.1` baselines below, and what remains operator-verified during rollout.
 
-## Automated checks — passed (`2026.12.2-mirror.2`)
+## `2026.12.2-mirror.3` — `/data` startup permission fix (mirror app `1.1.1`, 2026-12-19)
+
+Release `2026.12.2-mirror.3` changes only the `slzb_mirror` Supervisor app (`1.1.0` → `1.1.1`). The `smlight` custom integration is unchanged from `2026.12.2-mirror.2` (`manifest.json` remains `2026.12.2-mirror.2`); its full test/lint gate was re-run on the release tree.
+
+### Root cause and exact reproduction
+
+Owner-reported startup failure after setting `MIRROR_PUBLIC_ORIGIN=https://assistant.lan/slzb-mirror`:
+
+```text
+18-slzb-options.sh: using MIRROR_PUBLIC_ORIGIN=https://assistant.lan/slzb-mirror
+chmod: /data: Permission denied
+```
+
+- **Exact failing operation:** `chmod 0755 /data` at `slzb_mirror/rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh:58` (pre-fix).
+- **Why it fails on Home Assistant OS:** Supervisor bind-mounts the app's host data directory (`root:root`, `0755`) at `/data` (`supervisor/docker/app.py`, `PATH_PRIVATE_DATA`) and loads `slzb_mirror/apparmor.txt` (`security_opt: apparmor=slzb_mirror`) while running the container as root (`User` unset). The AppArmor profile grants `/data/ r,` (read-only on the directory itself) and `/data/cache/ rw,` + `/data/cache/** rwkl,`. AppArmor mediates `chmod(2)` by requiring **`w` on the target inode itself**, so `chmod("/data", 0755)` is denied with **`EACCES` (`Permission denied`)** even for UID 0 with `CAP_CHOWN`/`CAP_DAC_OVERRIDE`. Under `set -eu`, the entrypoint aborts before creating the cache symlink or starting Nginx.
+- **Why plain Docker did not catch it in `-mirror.2`:** without AppArmor, UID 0 on a `root:root` `0755` `/data` succeeds at `chmod 0755 /data` (silently overriding Supervisor directory modes such as `0700`). Non-root execution (`--user 101:101`) on a root-owned `0755` `/data` fails the same `chmod` with `EPERM` (`Operation not permitted`), and a read-only `/data` mount fails it with `EROFS` (`Read-only file system`).
+- **Ephemeral reproduction (pre-fix image, root-owned `/data` with `options.json` + existing `cache/slzb`):**
+  - AppArmor denial model via `strace -f -e trace=chmod,fchmodat -e inject=chmod:error=EACCES:when=1`: produced `chmod("/data", 0755) = -1 EACCES (Permission denied)` → `chmod: /data: Permission denied`, exit code `1`, matching the owner's log byte-for-byte.
+  - Non-root (`--user 101:101`) on `root:root` `0755` `/data`: `chmod: /data: Operation not permitted`, exit code `1`.
+  - Root on read-only `/data` mount (`:ro`): `chmod: /data: Read-only file system`, exit code `1`.
+  - Kernel AppArmor policy loading on a live host was intentionally not performed; enforcement compatibility was verified via the policy audit, `apparmor_parser -Q -K` compilation, and syscall tracing below.
+
+### Entrypoint fix (`18-slzb-options.sh`, app `1.1.1`)
+
+- Removed `chmod 0755 /data` entirely; `/data` and `/data/options.json` are never `chmod`ed or `chown`ed.
+- Reject non-directory existing paths at `/data/cache` or `/data/cache/slzb` with an explicit `18-slzb-options.sh: ERROR:` before `mkdir -p`.
+- Only when running as UID 0 (the published image's actual user model: root master + `nginx` workers, matching Supervisor): `chmod 0755 /data/cache /data/cache/slzb` and, after the unchanged `/var/cache/nginx/slzb` symlink/migration block, `chown -R nginx:nginx /data/cache/slzb` (never `/data` or the `/data/cache` parent).
+- When running as non-root (for example `--user 101:101`), skip `chmod`/`chown` and verify `[ -w /data/cache/slzb ]`, failing with an actionable error if the pre-provisioned cache is not writable.
+- `apparmor.txt`, `default.conf.template` (SHA-256 `2654433edf01fb46c363a65a9b7990f478de5f4f52a6cae3eace82977c1da423`), `config.yaml` sandbox flags, and all HTTPS-only / path-prefix validation rules are unchanged.
+
+### Ephemeral startup & permission regression matrix — passed
+
+Environment: Docker Engine `29.9.2` on Linux `7.0.0`, real `slzb_mirror/Dockerfile` image (`slzb-mirror:test`), HA-style `/data` fixtures (`root:root` `0755` or `0700`, `options.json` with `https://assistant.lan/slzb-mirror`, existing cache entries).
+
+| Scenario | Result |
+|----------|--------|
+| First start as root (`0755 root:root` `/data`, `options.json` only) | **PASS** — `nginx -t` OK; `Configuration complete; ready for start up`; `/data` stays `0755 0:0`; `/data/cache` `0755`; `/data/cache/slzb` `0755 101:101`; `/var/cache/nginx/slzb → /data/cache/slzb`; rendered `default.conf` contains `https://assistant.lan/slzb-mirror/firmware/` |
+| `/data` mode preservation (`0700 root:root`) | **PASS** — `/data` remains `0700 0:0` after entrypoint (`nginx -t` OK); operator note added that `/data` must stay traversable (`0755`, the Supervisor default) for `nginx` workers |
+| Restart / existing root-owned cache (`0600 root:root` file under `/data/cache/slzb`) | **PASS** — cached bytes preserved; `/data/cache/slzb` tree chowned to `101:101`; `/data` unchanged |
+| Legacy container-local `/var/cache/nginx/slzb` directory | **PASS** — logged migration into `/data/cache/slzb`, contents preserved and chowned to `nginx:nginx`, replaced with symlink |
+| Non-root (`--user 101:101`) with `root:root` `0755` `/data` and `/data/cache`, `nginx`-owned `/data/cache/slzb`, writable `/var/cache/nginx`, `/etc/nginx/conf.d`, `/run` | **PASS** — `/data` and `/data/cache` remain `root:root`; symlink + `envsubst` rendered; `nginx -t` OK |
+| Non-root (`--user 101:101`) with non-writable `root:root` `/data/cache/slzb` | **PASS** — fails fast with `18-slzb-options.sh: ERROR: /data/cache/slzb is not writable by uid 101; pre-create it writable by nginx or run as root` |
+| Read-only `/data` parent (`:ro`, existing `cache/` mountpoint) + separate writable `/data/cache` mount | **PASS** — starts cleanly without touching `/data`; `/data/cache/slzb` created as `0755 nginx:nginx` |
+| Regular file at `/data/cache` or `/data/cache/slzb` | **PASS** — fails closed with `18-slzb-options.sh: ERROR: … exists and is not a directory` |
+| `strace -f` audit of mutating syscalls (`chmod`, `chown`, `mkdir`, `unlink`, `symlink`, `rename`) on first start and restart | **PASS** — zero effective mutating syscalls on `/data` or `/data/options.json` (only non-mutating `mkdir("/data/", …) = EEXIST` probes from `mkdir -p`); all `/data` mutations confined to `/data/cache` |
+| Origin validation matrix | **PASS** — all **29** invalid origins rejected at startup via both `/data/options.json` and `MIRROR_PUBLIC_ORIGIN` env (empty string in `options.json` fails closed on the `https://` scheme check); exact `${origin}/firmware/` prefixes rendered for **5** valid forms including `https://assistant.lan/slzb-mirror` |
+
+### Schemas, AppArmor, shell, and layout — passed
+
+- `slzb_mirror/config.yaml` (app `1.1.1`) validated against Supervisor `SCHEMA_APP_CONFIG` and `SCHEMA_APP_CONFIG_QUIET`; `repository.yaml` against `SCHEMA_REPOSITORY_CONFIG`; slug length and `docker_image` checks; `privileged: []`, `map: []`, `apparmor: true`, and all API/`full_access` flags `false` verified unchanged.
+- `apparmor.txt` audited to confirm `/data/ r,` (no `w` on `/data/`, no `/data/**` rule), `/data/options.json r,`, `/data/cache/ rw,`, `/data/cache/** rwkl,`, and `capability chown,`; `apparmor_parser -Q -K -I /etc/apparmor.d slzb_mirror/apparmor.txt` compiles cleanly.
+- Static hook audit confirms no `chmod`/`chown` targets `/data` or recursively `chown`s `/data/cache`; `0755` executable bits preserved; `sh -n` and `shellcheck -x -P slzb_mirror/rootfs` pass for `18-slzb-options.sh` and `slzb-entrypoint`.
+- `hacs.json` and `custom_components/smlight/manifest.json` (`2026.12.2-mirror.2`) pass `HACS_MANIFEST_JSON_SCHEMA`, `INTEGRATION_MANIFEST_JSON_SCHEMA`, and `INTEGRATION_MANIFEST_CATEGORIES_SCHEMA`.
+- Supervisor store discovery matches only `slzb_mirror/config.yaml`; all **12 JSON** and **4 YAML** files parse; all **30 relative Markdown links and anchors** across **7 Markdown files** resolve.
+
+### Live ephemeral Docker HTTPS reverse-proxy checks (against live SMLIGHT feed) — passed
+
+Topology: isolated Docker bridge (`172.31.255.0/24`), ephemeral test CA + SAN certificate (`slzb-mirror.example.com`, `ha.example.com`, `assistant.lan`), mirror containers using HA-style `root:root` `0755` `/data` volumes, mock HA host (`:8123` HTTP/WebSocket + `:8099` TCP forwarder), and client containers resolving test hostnames to the edge proxy IP. All test containers, networks, and temporary fixtures were removed afterward.
+
+| Check | Result |
+|-------|--------|
+| Dedicated raw Nginx (`examples/nginx/dedicated-host.conf`, `https://slzb-mirror.example.com`) | **PASS** — backend `nginx -t`, symlink, `/healthz`, plain HTTP `→ 308`; edge `nginx -t`, HTTP `→ 308`; HTTPS catalog `MISS → HIT` with 16 links under `https://slzb-mirror.example.com/firmware/slzb06x/`; follow-link `slzb-os-u-v3.4.8-ota.bin` exact 4,354,144 bytes, SHA-256 `d6ca6dac…42c6828`; `HEAD HIT`; `Range 206` (1,024 bytes, byte-identical); `POST 403`; `/manifest.json 404` |
+| Container replacement on existing `/data` | **PASS** — fresh container on the same `root:root` `0755` `/data` volume serves both catalog and firmware from persistent cache (`HIT`); `/data` unchanged |
+| Shared HA raw Nginx (`examples/nginx/shared-ha-prefix.conf`, `https://ha.example.com/slzb-mirror`) | **PASS** — catalog `MISS → HIT`, 16 prefixed links, follow-link SHA-256, `HEAD`/`Range 206`/`403`/`404`, `/ → HA :8123`, WebSocket `101`, prefix stripping verified in `slzb_cache` access log |
+| Owner origin on shared HA raw Nginx (`https://assistant.lan/slzb-mirror`) | **PASS** — catalog `MISS → HIT`, all 16 links under `https://assistant.lan/slzb-mirror/firmware/slzb06x/`, follow-link SHA-256 + 4,354,144 bytes, `HEAD HIT`, `Range 206`, `POST 403`, `404`, `/ → HA`, WebSocket `101`, backend log confirms `/slzb-mirror/` stripped |
+| Per-host cache-key isolation (`assistant.lan` backend) | **PASS** — `Host: first.example.com` and `Host: second.example.com` each `MISS` then `HIT`, both rewriting to `https://assistant.lan/slzb-mirror/firmware/` |
+| Nginx Proxy Manager Advanced snippet (`shared-ha-prefix-advanced.conf` for `assistant.lan`) | **PASS** — `nginx -t` OK in NPM-equivalent `server {}` context alongside `location / → HA`; prefixed catalog `HIT → HIT`, links, SHA-256, `Range 206`, `/ → HA`, WebSocket `101` |
+| Caddy (`dedicated-host.Caddyfile` for `slzb-mirror.example.com`, `shared-ha-prefix.Caddyfile` for `assistant.lan`) | **PASS** — dedicated backend `MISS → HIT` and shared backend `HIT → HIT`, all link/SHA-256/`HEAD`/`Range`/`403`/`404`/HA/WebSocket checks passed |
+| LAN-only ACL | **PASS** — disallowed source subnet → `403` |
+
+### Integration baseline re-verified (unchanged from `2026.12.2-mirror.2`)
+
+Overlay diff confirmed `custom_components/smlight/` and `tests/components/smlight/` are identical to `-mirror.2`. Re-run against `home-assistant/core` `2026.12.2` (`9bb855bb1b7c3ac0427c71e3f6a77af9b6a27dcd`), CPython `3.14.10`:
+
+- `pytest tests/components/smlight/ --cov=homeassistant.components.smlight`: **196 passed**, **44 snapshots passed**, **100% line coverage** (998 statements, 0 missed).
+- `ruff check` and `ruff format --check`: **passed** (29 files already formatted).
+- `mypy --num-workers=4`: **0 issues** in 15 source files.
+- `pylint --score=y`: **10.00/10**.
+- `python -m script.hassfest --integration-path homeassistant/components/smlight`: **0 invalid integrations**.
+
+## Prior `2026.12.2-mirror.2` baseline (2026-12-19)
 
 ### `smlight` integration (against `home-assistant/core` tag `2026.12.2`, commit `9bb855bb1b7c3ac0427c71e3f6a77af9b6a27dcd`)
 

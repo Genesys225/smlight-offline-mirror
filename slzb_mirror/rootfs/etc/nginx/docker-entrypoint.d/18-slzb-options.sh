@@ -55,9 +55,16 @@ log "using MIRROR_PUBLIC_ORIGIN=$MIRROR_PUBLIC_ORIGIN"
 PERSISTENT_CACHE="/data/cache/slzb"
 NGINX_CACHE="/var/cache/nginx/slzb"
 
-chmod 0755 /data
+for CACHE_DIR in /data/cache "$PERSISTENT_CACHE"; do
+    if [ ! -d "$CACHE_DIR" ] && { [ -e "$CACHE_DIR" ] || [ -L "$CACHE_DIR" ]; }; then
+        fail "$CACHE_DIR exists and is not a directory"
+    fi
+done
 mkdir -p /data/cache "$PERSISTENT_CACHE"
-chmod 0755 /data/cache "$PERSISTENT_CACHE"
+
+if [ "$(id -u)" = "0" ]; then
+    chmod 0755 /data/cache "$PERSISTENT_CACHE"
+fi
 
 if [ -L "$NGINX_CACHE" ]; then
     if [ "$(readlink "$NGINX_CACHE")" != "$PERSISTENT_CACHE" ]; then
@@ -82,4 +89,8 @@ else
     ln -s "$PERSISTENT_CACHE" "$NGINX_CACHE"
 fi
 
-chown -R nginx:nginx "$PERSISTENT_CACHE"
+if [ "$(id -u)" = "0" ]; then
+    chown -R nginx:nginx "$PERSISTENT_CACHE"
+elif [ ! -w "$PERSISTENT_CACHE" ]; then
+    fail "$PERSISTENT_CACHE is not writable by uid $(id -u); pre-create it writable by nginx or run as root"
+fi

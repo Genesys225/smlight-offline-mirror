@@ -11,7 +11,7 @@ apparmor.txt                                           AppArmor profile `slzb_mi
 default.conf.template                                  Read-only Nginx caching/rewriting template
 examples/                                              HTTPS reverse-proxy examples (raw Nginx, Nginx Proxy Manager, Caddy)
 rootfs/usr/local/sbin/slzb-entrypoint                  Sources options hook into the environment, then execs /docker-entrypoint.sh
-rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh Validates /data/options.json and links /var/cache/nginx/slzb -> /data/cache/slzb
+rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh Validates /data/options.json, prepares /data/cache/slzb without touching /data, and links /var/cache/nginx/slzb -> /data/cache/slzb
 ```
 
 `slzb-entrypoint` sources `18-slzb-options.sh` before running the stock `/docker-entrypoint.sh` because the
