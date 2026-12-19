@@ -112,12 +112,17 @@ http:
 
 ## Install and start
 
-1. Copy this bundle to **`/local_apps/slzb_mirror/`** on HA OS (via the SSH & Web Terminal app or your usual file copy method). Preserve the executable bit on `rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh` and `rootfs/usr/local/sbin/slzb-entrypoint` (the `Dockerfile` also enforces `0755` at build time).
+1. Copy this bundle to **`/local_apps/slzb_mirror/`** on HA OS (via the SSH & Web Terminal app or your usual file copy method). Preserve the executable bit on `rootfs/usr/local/sbin/slzb-entrypoint`, `rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh`, and `rootfs/docker-entrypoint.d/25-slzb-verify-config.sh` (the `Dockerfile` also enforces `0755` at build time). Do not override the image `ENTRYPOINT` or `CMD`.
 2. In Home Assistant, open **Settings → Apps → App store → ⋮ → Reload**.
 3. Open **SLZB Offline Mirror** under **Local apps**, click **Install**, set `mirror_public_origin` (for example `https://slzb-mirror.example.com` or `https://ha.example.com/slzb-mirror`), then click **Start**.
-4. Confirm the **Log** tab shows `Configuration complete; ready for start up` and Nginx running, and that the watchdog stays healthy.
+4. Confirm the **Log** tab shows `20-envsubst-on-templates.sh: Running envsubst on /etc/nginx/templates/default.conf.template to /etc/nginx/conf.d/default.conf`, `Launching /docker-entrypoint.d/25-slzb-verify-config.sh`, and `Configuration complete; ready for start up`, and that the watchdog stays healthy.
 
-> **Upgrading from app `1.0.0` or `1.1.0`:** copy the updated `slzb_mirror/` bundle to `/local_apps/slzb_mirror/`, reload the App store, and click **Rebuild** (or **Update**) on **SLZB Offline Mirror** so Supervisor rebuilds the image with app `1.1.1`. Earlier app versions ran `chmod 0755 /data` at startup, which Supervisor's AppArmor profile denies (`chmod: /data: Permission denied`) because `/data/` is intentionally read-only to the container. App `1.1.1` never modifies `/data` or `/data/options.json`, and existing cached firmware in `/data/cache/slzb` is preserved.
+> **Upgrading from app `1.0.0`, `1.1.0`, or `1.1.1`:** copy the updated `slzb_mirror/` bundle to `/local_apps/slzb_mirror/`, reload the App store, and click **Rebuild** (or **Update**) on **SLZB Offline Mirror** so Supervisor rebuilds the image with app `1.1.2`. A plain **Restart** reuses the old image and does not pick up `Dockerfile`, `apparmor.txt`, or `rootfs` changes.
+>
+> - Apps `1.0.0`/`1.1.0` ran `chmod 0755 /data` at startup, which Supervisor's AppArmor profile denies (`chmod: /data: Permission denied`) because `/data/` is intentionally read-only. App `1.1.1` removed that `chmod` and never modifies `/data` or `/data/options.json`.
+> - App `1.1.1` could still start the **stock Nginx HTML server** (`GET /healthz` → `404`, `open() "/usr/share/nginx/html/healthz" failed`) under AppArmor: the profile granted `/docker-entrypoint.d/** r,` but not `r` on `/docker-entrypoint.d/` itself, so `/docker-entrypoint.sh` silently skipped `20-envsubst-on-templates.sh`. App `1.1.2` grants `/docker-entrypoint.d/ r,` and `/etc/nginx/conf.d/ rw,`, and adds fail-closed entrypoint checks so Nginx only starts after the mirror template is rendered and verified. Existing cached firmware in `/data/cache/slzb` is preserved.
+
+**Troubleshooting `/healthz` 404:** if `curl http://<HA_HOST_IP>:8099/healthz` returns `404` or the log shows `open() "/usr/share/nginx/html/healthz" failed`, Nginx is serving the base image's stock HTML site instead of the mirror configuration. Rebuild on app `1.1.2` (not just Restart) and confirm no custom `ENTRYPOINT`/`CMD` override bypasses `/usr/local/sbin/slzb-entrypoint`. App `1.1.2` aborts startup with an explicit `slzb-entrypoint: ERROR:` or `25-slzb-verify-config.sh: ERROR:` message whenever the mirror configuration cannot be rendered and verified.
 
 `mirror_public_origin` must be an `https://` origin with an optional path prefix:
 

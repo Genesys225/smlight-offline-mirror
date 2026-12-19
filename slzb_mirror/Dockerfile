@@ -5,6 +5,7 @@ RUN apk add --no-cache jq
 COPY default.conf.template /etc/nginx/templates/default.conf.template
 COPY rootfs /
 RUN chmod 0755 /usr/local/sbin/slzb-entrypoint \
+        /docker-entrypoint.d/25-slzb-verify-config.sh \
         /etc/nginx/docker-entrypoint.d/18-slzb-options.sh \
     && chmod 0644 /etc/nginx/templates/default.conf.template
 

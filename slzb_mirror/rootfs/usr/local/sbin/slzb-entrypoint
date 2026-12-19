@@ -3,6 +3,23 @@ set -eu
 
 if [ "${1:-}" = "nginx" ] || [ "${1:-}" = "nginx-debug" ]; then
     . /etc/nginx/docker-entrypoint.d/18-slzb-options.sh
+
+    if [ ! -r /etc/nginx/templates/default.conf.template ]; then
+        echo "slzb-entrypoint: ERROR: /etc/nginx/templates/default.conf.template is missing or unreadable" >&2
+        exit 1
+    fi
+    if ! ls /docker-entrypoint.d/ >/dev/null 2>&1; then
+        echo "slzb-entrypoint: ERROR: /docker-entrypoint.d/ cannot be listed; official Nginx hooks would be skipped" >&2
+        exit 1
+    fi
+    if [ ! -x /docker-entrypoint.d/20-envsubst-on-templates.sh ]; then
+        echo "slzb-entrypoint: ERROR: /docker-entrypoint.d/20-envsubst-on-templates.sh is missing or not executable" >&2
+        exit 1
+    fi
+    if [ ! -w /etc/nginx/conf.d ]; then
+        echo "slzb-entrypoint: ERROR: /etc/nginx/conf.d is not writable; cannot render mirror configuration" >&2
+        exit 1
+    fi
 fi
 
 exec /docker-entrypoint.sh "$@"

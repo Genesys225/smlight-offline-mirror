@@ -10,13 +10,24 @@ Dockerfile                                             Pinned nginx:1.30.9-alpin
 apparmor.txt                                           AppArmor profile `slzb_mirror` (default deny)
 default.conf.template                                  Read-only Nginx caching/rewriting template
 examples/                                              HTTPS reverse-proxy examples (raw Nginx, Nginx Proxy Manager, Caddy)
-rootfs/usr/local/sbin/slzb-entrypoint                  Sources options hook into the environment, then execs /docker-entrypoint.sh
+rootfs/usr/local/sbin/slzb-entrypoint                  Sources options hook, checks rendering prerequisites fail-closed, then execs /docker-entrypoint.sh
 rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh Validates /data/options.json, prepares /data/cache/slzb without touching /data, and links /var/cache/nginx/slzb -> /data/cache/slzb
+rootfs/docker-entrypoint.d/25-slzb-verify-config.sh    Verifies /etc/nginx/conf.d/default.conf was rendered from the mirror template (not stock HTML config)
 ```
 
 `slzb-entrypoint` sources `18-slzb-options.sh` before running the stock `/docker-entrypoint.sh` because the
 stock entrypoint executes `*.sh` hooks in a subshell; sourcing it ensures `export MIRROR_PUBLIC_ORIGIN`
 reaches `20-envsubst-on-templates.sh`. The hook is idempotent when `/docker-entrypoint.sh` runs it again.
+
+Before delegating, `slzb-entrypoint` fails closed if the template is unreadable, `/docker-entrypoint.d/`
+cannot be listed, `20-envsubst-on-templates.sh` is not executable, or `/etc/nginx/conf.d` is not writable.
+`25-slzb-verify-config.sh` then runs in the official hook sequence after `20-envsubst-on-templates.sh` and
+aborts startup if `default.conf` is empty, still points at `/usr/share/nginx/html`, contains unexpanded
+variables, or lacks the mirror endpoints and configured `mirror_public_origin` firmware prefix.
+
+`apparmor.txt` grants `r` on `/docker-entrypoint.d/` itself (so `/docker-entrypoint.sh`'s `find` can list the
+official hooks) and `rw` on `/etc/nginx/conf.d/` itself (so rendered output and temporary files can be
+written), in addition to the `/**` rules for their contents. `/data/` remains strictly read-only.
 
 ## Install on Home Assistant OS
 

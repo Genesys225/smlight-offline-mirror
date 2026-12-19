@@ -12,6 +12,7 @@ profile slzb_mirror flags=(attach_disconnected,mediate_deleted) {
   # Entrypoint and official Nginx hook scripts
   /usr/local/sbin/slzb-entrypoint rix,
   /docker-entrypoint.sh rix,
+  /docker-entrypoint.d/ r,
   /docker-entrypoint.d/** r,
   /docker-entrypoint.d/*.sh rix,
   /bin/** ix,
@@ -19,6 +20,7 @@ profile slzb_mirror flags=(attach_disconnected,mediate_deleted) {
 
   # Nginx configuration, read-only template, and rendered conf.d output
   /etc/nginx/** r,
+  /etc/nginx/conf.d/ rw,
   /etc/nginx/conf.d/** rw,
   /etc/nginx/templates/** r,
 

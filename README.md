@@ -23,7 +23,7 @@ The mirror server never runs inside Home Assistant Core's Python process: it has
 
 ## Scope and limitations
 
-- **Pinned to Home Assistant Core `2026.12.2`:** manifest version `2026.12.2-mirror.2` (mirror app `1.1.1`), with upstream pins `pysmlight==0.6.3` and `bleak-smlight==1.1.0`. Shadowing `smlight` in `custom_components/` stops Home Assistant from updating this integration automatically; follow the [upgrade/rebase policy](docs/rebasing.md) before upgrading Core.
+- **Pinned to Home Assistant Core `2026.12.2`:** manifest version `2026.12.2-mirror.2` (mirror app `1.1.2`), with upstream pins `pysmlight==0.6.3` and `bleak-smlight==1.1.0`. Shadowing `smlight` in `custom_components/` stops Home Assistant from updating this integration automatically; follow the [upgrade/rebase policy](docs/rebasing.md) before upgrading Core.
 - **SLZB-OS core OTA catalog only:** covers `/services/api/slzb-06x-ota.php` and `/firmware/slzb06x/` for models supported by `pysmlight` (SLZB-06x / MRx / MRxU / Ultima). Zigbee/Thread/Z-Wave radio updates read the same catalog when configured, but radio flashing is outside the validated scope of this project.
 - **Not covered:** SMHUB OTA (`manifest.json`, `.raucb`), GitHub-hosted `slzb-os-apps`, SMLIGHT telemetry, USB web-flasher recovery, and the SLZB Web UI's built-in "Check for updates" button (which hardcodes `updates.smlight.tech` on the device). Trigger updates from Home Assistant's `update` entity or upload a downloaded `.bin` manually in the SLZB Web UI.
 - **Publisher authenticity:** SMLIGHT publishes no signed catalog or checksums. The mirror guarantees byte-for-byte fidelity to upstream over verified TLS; verify SHA-256 hashes of pre-staged images yourself (see [reference hashes](docs/validation.md)).
@@ -94,7 +94,7 @@ For HTTPS reverse-proxy configurations (raw Nginx, Nginx Proxy Manager, Caddy), 
 
 ## Upgrade and rebase policy
 
-Each release is pinned to an exact Home Assistant Core tag and numbered `<core_version>-mirror.N` (initial release: `2026.12.2-mirror.1`; current release: `2026.12.2-mirror.3`, mirror app `1.1.1`; integration unchanged from `2026.12.2-mirror.2`).
+Each release is pinned to an exact Home Assistant Core tag and numbered `<core_version>-mirror.N` (initial release: `2026.12.2-mirror.1`; current release: `2026.12.2-mirror.4`, mirror app `1.1.2`; integration unchanged from `2026.12.2-mirror.2`).
 
 - **Before upgrading Home Assistant Core:** check whether `homeassistant/components/smlight/` or its `pysmlight` pin changed between your current Core tag and the target tag. Rebase the patch onto the new tag, run the full test/lint suite, bump `-mirror.N`, and deploy the rebased override alongside or immediately after the Core upgrade.
 - **If Core must be upgraded before the override is rebased:** remove `/config/custom_components/smlight/` first and restart so the built-in integration loads. Stored `catalog_url` keys in config entries are ignored safely by the stock integration.
