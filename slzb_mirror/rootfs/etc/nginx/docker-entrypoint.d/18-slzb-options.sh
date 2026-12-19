@@ -59,11 +59,21 @@ for CACHE_DIR in /data/cache "$PERSISTENT_CACHE"; do
     if [ ! -d "$CACHE_DIR" ] && { [ -e "$CACHE_DIR" ] || [ -L "$CACHE_DIR" ]; }; then
         fail "$CACHE_DIR exists and is not a directory"
     fi
+    if [ ! -d "$CACHE_DIR" ]; then
+        mkdir -m 0755 "$CACHE_DIR"
+    fi
 done
-mkdir -p /data/cache "$PERSISTENT_CACHE"
 
 if [ "$(id -u)" = "0" ]; then
-    chmod 0755 /data/cache "$PERSISTENT_CACHE"
+    su -s /bin/sh nginx -c '[ -x /data ]' \
+        || fail "/data is not searchable by nginx (mode $(stat -c %a /data), uid $(stat -c %u /data)); restore Supervisor's default 0755 root:root on /data (CAP_FOWNER is not granted under AppArmor)"
+    if ! su -s /bin/sh nginx -c '[ -x /data/cache ]'; then
+        if [ "$(stat -c %u /data/cache)" = "0" ]; then
+            chmod 0755 /data/cache || fail "cannot chmod /data/cache (read-only mount?)"
+        else
+            fail "/data/cache is not searchable by nginx and is not root-owned; fix it to 0755 on the host (CAP_FOWNER is not granted under AppArmor)"
+        fi
+    fi
 fi
 
 if [ -L "$NGINX_CACHE" ]; then
@@ -90,7 +100,16 @@ else
 fi
 
 if [ "$(id -u)" = "0" ]; then
-    chown -R nginx:nginx "$PERSISTENT_CACHE"
-elif [ ! -w "$PERSISTENT_CACHE" ]; then
+    if ! su -s /bin/sh nginx -c "[ -w '$PERSISTENT_CACHE' ] && [ -x '$PERSISTENT_CACHE' ]"; then
+        if [ "$(stat -c %u "$PERSISTENT_CACHE")" = "0" ] && [ "$(stat -c %a "$PERSISTENT_CACHE")" != "755" ]; then
+            chmod 0755 "$PERSISTENT_CACHE" || fail "cannot chmod $PERSISTENT_CACHE (read-only mount?)"
+        fi
+        chown -R nginx:nginx "$PERSISTENT_CACHE" || fail "cannot chown $PERSISTENT_CACHE to nginx (read-only mount?)"
+    elif [ -n "$(find "$PERSISTENT_CACHE" ! -user nginx -print -quit)" ]; then
+        chown -R nginx:nginx "$PERSISTENT_CACHE" || fail "cannot chown $PERSISTENT_CACHE to nginx (read-only mount?)"
+    fi
+    su -s /bin/sh nginx -c "[ -w '$PERSISTENT_CACHE' ] && [ -x '$PERSISTENT_CACHE' ]" \
+        || fail "$PERSISTENT_CACHE is not writable by nginx; fix it to 0755 nginx:nginx on the host (CAP_FOWNER is not granted under AppArmor)"
+elif [ ! -w "$PERSISTENT_CACHE" ] || [ ! -x "$PERSISTENT_CACHE" ]; then
     fail "$PERSISTENT_CACHE is not writable by uid $(id -u); pre-create it writable by nginx or run as root"
 fi

@@ -11,7 +11,7 @@ apparmor.txt                                           AppArmor profile `slzb_mi
 default.conf.template                                  Read-only Nginx caching/rewriting template
 examples/                                              HTTPS reverse-proxy examples (raw Nginx, Nginx Proxy Manager, Caddy)
 rootfs/usr/local/sbin/slzb-entrypoint                  Sources options hook, checks rendering prerequisites fail-closed, then execs /docker-entrypoint.sh
-rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh Validates /data/options.json, prepares /data/cache/slzb without touching /data, and links /var/cache/nginx/slzb -> /data/cache/slzb
+rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh Validates /data/options.json, prepares /data/cache/slzb without touching /data or needing CAP_FOWNER, and links /var/cache/nginx/slzb -> /data/cache/slzb
 rootfs/docker-entrypoint.d/25-slzb-verify-config.sh    Verifies /etc/nginx/conf.d/default.conf was rendered from the mirror template (not stock HTML config)
 ```
 
@@ -28,6 +28,12 @@ variables, or lacks the mirror endpoints and configured `mirror_public_origin` f
 `apparmor.txt` grants `r` on `/docker-entrypoint.d/` itself (so `/docker-entrypoint.sh`'s `find` can list the
 official hooks) and `rw` on `/etc/nginx/conf.d/` itself (so rendered output and temporary files can be
 written), in addition to the `/**` rules for their contents. `/data/` remains strictly read-only.
+
+Because the profile intentionally omits `CAP_FOWNER`, `18-slzb-options.sh` never runs `chmod` on directories
+already owned by `nginx` (such as `/data/cache/slzb` after a previous start). It creates missing directories
+with `mkdir -m 0755`, checks effective access as `nginx` via `su`, only runs `chmod` on root-owned
+directories, and only runs `chown` (`CAP_CHOWN`, granted) when `nginx` lacks access or non-`nginx`-owned
+entries exist — so normal restarts perform zero `chmod`/`chown` on `/data/cache`.
 
 ## Install on Home Assistant OS
 

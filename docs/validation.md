@@ -1,8 +1,69 @@
 # Validation and test evidence
 
-This document summarizes what was validated for the `2026.12.2-mirror.4` release (2026-12-20), which preserves the `2026.12.2-mirror.3`, `2026.12.2-mirror.2`, and `2026.12.2-mirror.1` baselines below, and what remains operator-verified during rollout.
+This document summarizes what was validated for the `2026.12.2-mirror.5` release (2026-12-20), which preserves the `2026.12.2-mirror.4`, `2026.12.2-mirror.3`, `2026.12.2-mirror.2`, and `2026.12.2-mirror.1` baselines below, and what remains operator-verified during rollout.
 
-## `2026.12.2-mirror.4` — Nginx template-rendering / `/healthz` 404 fix (mirror app `1.1.2`, 2026-12-20)
+## `2026.12.2-mirror.5` — `CAP_FOWNER`-free cache permission fix (mirror app `1.1.3`, 2026-12-20)
+
+Release `2026.12.2-mirror.5` changes only the `slzb_mirror` Supervisor app (`1.1.2` → `1.1.3`), keeping the `-mirror.4` Nginx template-rendering fix intact. The `smlight` custom integration is unchanged from `2026.12.2-mirror.2` (`manifest.json` remains `2026.12.2-mirror.2`).
+
+### Root cause and exact reproduction
+
+Owner-reported repeated startup failure under the real Supervisor `slzb_mirror` AppArmor profile:
+
+```text
+18-slzb-options.sh: using MIRROR_PUBLIC_ORIGIN=https://assistant.lan/slzb-mirror
+chmod: /data/cache/slzb: Operation not permitted
+```
+
+- **Why `EPERM` (`Operation not permitted`) instead of `EACCES`:** in `1.1.1`/`1.1.2`, `18-slzb-options.sh` ran `chmod 0755 /data/cache /data/cache/slzb` unconditionally as UID 0, followed by `chown -R nginx:nginx /data/cache/slzb`. On the **first** start `/data/cache/slzb` is created `root:root`, so `chmod` succeeds without `CAP_FOWNER`, and `chown` (allowed by `capability chown,`) makes `/data/cache/slzb` owned by `nginx` (`101:101`). On **every subsequent start**, `/data/cache/slzb` is already owned by `101:101`. In Linux `notify_change()`, `chmod` on an inode not owned by `current_fsuid()` requires `inode_owner_or_capable(..., CAP_FOWNER)`, which calls `security_capable(CAP_FOWNER)`. The `slzb_mirror` AppArmor profile intentionally grants only `net_bind_service`, `setuid`, `setgid`, `chown`, and `dac_override` — **not `fowner`** — so `security_capable` denies `CAP_FOWNER` and `chmod(2)` returns **`EPERM`**, aborting startup under `set -eu`.
+- **Why `-mirror.3`/`-mirror.4` ephemeral validation missed it:** plain Docker's default capability set includes `CAP_FOWNER` and no AppArmor profile mediates `capable(CAP_FOWNER)`, so `chmod` on the `nginx`-owned directory succeeded as root.
+- **Exact ephemeral reproduction:** pre-fix `v2026.12.2-mirror.4` image (`slzb-mirror:mirror4-repro`) with `/data/cache/slzb` already owned by `101:101` and `--cap-drop=FOWNER` (modeling AppArmor's `CAP_FOWNER` denial): prints `18-slzb-options.sh: using MIRROR_PUBLIC_ORIGIN=https://assistant.lan/slzb-mirror` then `chmod: /data/cache/slzb: Operation not permitted`, exit code `1`. The `-mirror.3` stock-HTML `/healthz` 404 reproduction (`slzb-mirror:mirror3-repro`) also still passes.
+- **Bonus runtime bug caught by effective-permission checks:** previously, `/data` set to `0700 root:root` passed `nginx -t` (run as root with `CAP_DAC_OVERRIDE`) but caused every `nginx` worker cache write to fail at runtime with HTTP `500`. The entrypoint now checks `/data` traversability as `nginx` up front and fails with an explicit message naming `/data`'s mode/owner.
+
+### Fix (`18-slzb-options.sh`, app `1.1.3`) — no `CAP_FOWNER` required
+
+- Creates missing `/data/cache` and `/data/cache/slzb` with `mkdir -m 0755` (atomic mode at creation, no `chmod` syscall).
+- When running as root, verifies effective permissions **as the `nginx` user** (`su -s /bin/sh nginx -c '[ -x … ]'` / `'[ -w … ] && [ -x … ]'`):
+  - `/data` must be searchable by `nginx` (Supervisor default `0755 root:root`); if not, fails fast with an explicit `/data` mode/owner error rather than modifying `/data`.
+  - `/data/cache` is `chmod 0755` **only if** `nginx` cannot search it **and** it is still owned by UID 0 (owner `chmod` never needs `CAP_FOWNER`). Non-root-owned unsearchable `/data/cache` fails with an explicit host-permission error.
+  - `/data/cache/slzb`: if `nginx` cannot write/search it, `chmod 0755` runs **only if** it is still owned by UID 0 and not already `0755`, followed by `chown -R nginx:nginx` (`CAP_CHOWN`, granted). If `nginx` can already write/search it, `chown -R` runs **only if** `find /data/cache/slzb ! -user nginx` finds non-`nginx`-owned entries (for example legacy or migrated root-owned cache files).
+  - If `nginx` still cannot write `/data/cache/slzb` afterward (for example a manually tightened `0555 nginx:nginx` directory or read-only mount), startup fails with an explicit `18-slzb-options.sh: ERROR:` telling the operator to restore `0755 nginx:nginx`, instead of an unhandled `chmod: … Operation not permitted`.
+- **Normal restarts execute zero `chmod` and zero `chown` syscalls on `/data/cache`** (verified via `strace -f` with `--cap-drop=FOWNER`).
+- `apparmor.txt` is unchanged from `-mirror.4` (`/data/` strictly read-only, `CAP_FOWNER` remains ungranted); `default.conf.template`, `slzb-entrypoint`, `25-slzb-verify-config.sh`, and all HTTPS/proxy behavior are unchanged.
+
+### Runtime assertions and startup/permission regression matrix — passed
+
+Environment: Docker Engine `29.9.2` on Linux `7.0.0`, real `slzb_mirror/Dockerfile` image (`slzb-mirror:test`, app `1.1.3`), HA-style `root:root` `0755` `/data` fixtures. **Every root container start in this matrix (including all live HTTPS stacks, `docker restart`, and container replacement) ran with `--cap-drop=FOWNER`** to model the AppArmor `CAP_FOWNER` denial.
+
+| Scenario | Result |
+|----------|--------|
+| Pre-fix `mirror.4` restart with `nginx`-owned cache + `--cap-drop=FOWNER` | **REPRODUCED** — `chmod: /data/cache/slzb: Operation not permitted` (`EPERM`), exit `1` |
+| Pre-fix `mirror.3` unrendered `default.conf` → stock Nginx `/healthz` | **REPRODUCED** — `GET /healthz` `HTTP/1.1 404 Not Found` from `/usr/share/nginx/html` |
+| First start as root (`0755 root:root` `/data`, `options.json` only) + `--cap-drop=FOWNER` | **PASS** — `/data` untouched (`0755 0:0`); `/data/cache` `0755`; `/data/cache/slzb` `0755 101:101`; symlink + rendered mirror config + `25-slzb-verify-config.sh` + `nginx -t` OK |
+| In-place `docker restart` and container replacement + `--cap-drop=FOWNER` | **PASS** — rendered mirror config verified; `/healthz` `200 ok`; catalog and firmware mirror `200` responses; cached entries served `HIT` |
+| Existing root-owned `0600` cache file + `--cap-drop=FOWNER` | **PASS** — cached bytes preserved; `/data/cache/slzb` tree chowned to `101:101` via `CAP_CHOWN`; `/data` unchanged |
+| Root-owned `/data/cache` `0700` + `--cap-drop=FOWNER` | **PASS** — repaired to `0755` (owner `chmod`, no `CAP_FOWNER`); `/data/cache/slzb` `nginx:nginx` |
+| `/data` `0700 root:root` + `--cap-drop=FOWNER` | **PASS** — `/data` left untouched; fails fast with explicit `18-slzb-options.sh: ERROR: /data is not searchable by nginx (mode 700, uid 0)…` |
+| Non-writable `0555 nginx:nginx` `/data/cache/slzb` + `--cap-drop=FOWNER` | **PASS** — no `chmod` attempted; fails with explicit `18-slzb-options.sh: ERROR: /data/cache/slzb is not writable by nginx… (CAP_FOWNER is not granted under AppArmor)` |
+| Legacy container-local `/var/cache/nginx/slzb` migration + `--cap-drop=FOWNER` | **PASS** — migrated into `/data/cache/slzb`, contents preserved and chowned to `nginx:nginx`, replaced with symlink |
+| Non-root (`--user 101:101`) with writable `/data/cache/slzb`, `/var/cache/nginx`, `/etc/nginx/conf.d`, `/run` | **PASS** — root-owned `/data` and `/data/cache` untouched; symlink + `envsubst` + `25-slzb-verify-config.sh` + `nginx -t` OK |
+| Non-root (`--user 101:101`) with non-writable `root:root` `/data/cache/slzb` | **PASS** — fails fast with `18-slzb-options.sh: ERROR: /data/cache/slzb is not writable by uid 101…` |
+| Read-only `/data` parent (`:ro`) + separate writable `/data/cache` mount + `--cap-drop=FOWNER` | **PASS** — starts cleanly without touching `/data` |
+| Regular file at `/data/cache` or `/data/cache/slzb` | **PASS** — fails closed with `18-slzb-options.sh: ERROR: … exists and is not a directory` |
+| `strace -f` audit on first start + restart + `--cap-drop=FOWNER` | **PASS** — zero mutating syscalls on `/data` or `/data/options.json`; **zero `chmod` and zero `chown` on `/data/cache` during restart** |
+| Origin validation matrix | **PASS** — all **29** invalid origins rejected; exact `${origin}/firmware/` prefixes rendered for **5** valid forms |
+| Fail-closed rendering guards | **PASS** — unwritable `/etc/nginx/conf.d`, non-executable envsubst hook, empty rendered config, and stock HTML config all rejected before Nginx starts |
+
+### Schemas, AppArmor, shell, and integration gate — passed
+
+- `slzb_mirror/config.yaml` (app `1.1.3`) validated against Supervisor `SCHEMA_APP_CONFIG` and `SCHEMA_APP_CONFIG_QUIET`; `repository.yaml` against `SCHEMA_REPOSITORY_CONFIG`; slug/image and all sandbox flags unchanged (`privileged: []`, `map: []`, `apparmor: true`, all API/`full_access` flags `false`).
+- `apparmor.txt` audited with `apparmor.aare.AARE` (`/docker-entrypoint.d/` → `r`, `/etc/nginx/conf.d/` → `rw`, `/data/` → `r` only, no `capability fowner,`); `apparmor_parser -Q -K -I /etc/apparmor.d slzb_mirror/apparmor.txt` compiles cleanly.
+- Static hook audit confirms no `CAP_FOWNER` requirement, `chmod` guarded by root ownership, no `chmod`/`chown` on `/data` or `/data/options.json`, and no recursive `chown` on `/data/cache`; `0755` modes on all 3 scripts; `sh -n` and `shellcheck -x -P slzb_mirror/rootfs` pass.
+- `hacs.json` and `custom_components/smlight/manifest.json` (`2026.12.2-mirror.2`) pass HACS manifest schemas; all **12 JSON** and **4 YAML** files parse; all **30 relative Markdown links and anchors** across **7 Markdown files** resolve.
+- **Live ephemeral Docker HTTPS reverse-proxy checks against the real SMLIGHT feed:** all `-mirror.4` checks re-run and passed with `--cap-drop=FOWNER` on the mirror containers — dedicated raw Nginx (`slzb-mirror.example.com`), shared HA raw Nginx (`ha.example.com/slzb-mirror` and `assistant.lan/slzb-mirror`), NPM Advanced snippet (`assistant.lan/slzb-mirror`), Caddy dedicated (`MISS → HIT`) + shared (`REVALIDATED → HIT` after crossing the 60s catalog TTL during a slower upstream run), LAN ACL `403`, per-host cache-key isolation, 16 rewritten links, `slzb-os-u-v3.4.8-ota.bin` SHA-256 (`d6ca6dac…42c6828`, 4,354,144 bytes), persistent-cache `HIT` across restart/replacement, `HEAD`, `Range 206`, `POST 403`, unknown-path `404`, plain HTTP `308`, and WebSocket `101`.
+- **Integration baseline (unchanged from `-mirror.2`):** overlay diff identical; `pytest` **196 passed** / **44 snapshots passed** / **100% line coverage** (998 statements), `ruff check` + `ruff format --check` passed, `mypy` 0 issues, `pylint` **10.00/10**, `hassfest` **0 invalid integrations**.
+
+## Prior `2026.12.2-mirror.4` baseline — Nginx template-rendering / `/healthz` 404 fix (mirror app `1.1.2`, 2026-12-20)
 
 Release `2026.12.2-mirror.4` changes only the `slzb_mirror` Supervisor app (`1.1.1` → `1.1.2`). The `smlight` custom integration is unchanged from `2026.12.2-mirror.2` (`manifest.json` remains `2026.12.2-mirror.2`); its full test/lint gate was re-run on the release tree.
 
