@@ -1,6 +1,6 @@
 # SLZB Offline Mirror
 
-Read-only caching mirror for the SMLIGHT SLZB-OS OTA catalog and firmware images, packaged as a local Home Assistant OS Supervisor app (`local_slzb_mirror`).
+Read-only caching mirror for the SMLIGHT SLZB-OS OTA catalog and firmware images, packaged as a Home Assistant OS Supervisor app installed from this repository's App store entry (`slzb_mirror/config.yaml`, Supervisor slug `51a25c0e_slzb_mirror`).
 
 - Publishes container port `80/tcp` on host port **`8099`** (`http://<HA_HOST_IP>:8099`) for your local HTTPS reverse proxy.
 - Rewrites catalog `link` values to **`https://slzb-mirror.example.com/firmware/…`** or **`https://ha.example.com/slzb-mirror/firmware/…`**, configured via `mirror_public_origin` (HTTPS origin with an optional safe path prefix).
@@ -62,7 +62,7 @@ Every mirror location must:
 
 ### Option A — Dedicated mirror hostname (`https://slzb-mirror.example.com`)
 
-Set the app's `mirror_public_origin` to `https://slzb-mirror.example.com` (no trailing slash) and the device's **Firmware catalog URL** to `https://slzb-mirror.example.com/services/api/slzb-06x-ota.php`.
+Set the app's `mirror_public_origin` under **Settings → Apps → SLZB Offline Mirror → Configuration** to `https://slzb-mirror.example.com` (no trailing slash) and the device's **Firmware catalog URL** under **Settings → Devices & services → SMLIGHT SLZB → Configure** to `https://slzb-mirror.example.com/services/api/slzb-06x-ota.php`.
 
 - **Raw Nginx:** use [`examples/nginx/dedicated-host.conf`](examples/nginx/dedicated-host.conf). It redirects port `80` to HTTPS, enforces a LAN-only ACL on `443`, and proxies `location /` to `http://<HA_HOST_IP>:8099` with no URI rewrite (path forwarded unchanged).
 - **Nginx Proxy Manager (NPM):**
@@ -76,8 +76,8 @@ Set the app's `mirror_public_origin` to `https://slzb-mirror.example.com` (no tr
 
 Use this mode to reuse your existing Home Assistant DNS name and TLS certificate.
 
-- Set the app's `mirror_public_origin` to **`https://ha.example.com/slzb-mirror`** (no trailing slash).
-- Set the SLZB device's **Firmware catalog URL** to **`https://ha.example.com/slzb-mirror/services/api/slzb-06x-ota.php`**.
+- Set the app's `mirror_public_origin` under **Settings → Apps → SLZB Offline Mirror → Configuration** to **`https://ha.example.com/slzb-mirror`** (no trailing slash).
+- Set the SLZB device's **Firmware catalog URL** under **Settings → Devices & services → SMLIGHT SLZB → Configure** to **`https://ha.example.com/slzb-mirror/services/api/slzb-06x-ota.php`**.
 - Choose a distinctive prefix (for example `/slzb-mirror`) that does not collide with Home Assistant's own top-level paths (`/api`, `/auth`, `/lovelace`, `/local`, `/media`, `/hacs`, `/services`, `/firmware`, `/healthz`).
 
 **Exact path-stripping behavior:** the edge proxy must strip the `/slzb-mirror/` prefix before forwarding to `:8099`, while leaving the rest of the path intact:
@@ -112,12 +112,14 @@ http:
 
 ## Install and start
 
-1. Copy this bundle to **`/local_apps/slzb_mirror/`** on HA OS (via the SSH & Web Terminal app or your usual file copy method). Preserve the executable bit on `rootfs/usr/local/sbin/slzb-entrypoint`, `rootfs/etc/nginx/docker-entrypoint.d/18-slzb-options.sh`, and `rootfs/docker-entrypoint.d/25-slzb-verify-config.sh` (the `Dockerfile` also enforces `0755` at build time). Do not override the image `ENTRYPOINT` or `CMD`.
-2. In Home Assistant, open **Settings → Apps → App store → ⋮ → Reload**.
-3. Open **SLZB Offline Mirror** under **Local apps**, click **Install**, set `mirror_public_origin` (for example `https://slzb-mirror.example.com` or `https://ha.example.com/slzb-mirror`), then click **Start**.
+Install and manage the app entirely through the Home Assistant **App store** UI; no SSH, `scp`, or manual file copying is required.
+
+1. In Home Assistant, open **Settings → Apps → App store → ⋮ → Repositories**, add `https://github.com/Genesys225/smlight-offline-mirror`, and close the dialog. Supervisor clones the repository and reads `repository.yaml` and `slzb_mirror/config.yaml`.
+2. Open **Settings → Apps → App store**, select **SLZB Offline Mirror**, and click **Install**. Because `slzb_mirror/config.yaml` has no prebuilt registry `image`, Supervisor builds the image locally from `slzb_mirror/Dockerfile` (which enforces `0755` on `slzb-entrypoint`, `18-slzb-options.sh`, and `25-slzb-verify-config.sh` at build time). Do not override the image `ENTRYPOINT` or `CMD`.
+3. On the app's **Configuration** tab, set `mirror_public_origin` (for example `https://slzb-mirror.example.com` or `https://ha.example.com/slzb-mirror`; no trailing slash), click **Save**, then open the **Info** tab and click **Start**.
 4. Confirm the **Log** tab shows `20-envsubst-on-templates.sh: Running envsubst on /etc/nginx/templates/default.conf.template to /etc/nginx/conf.d/default.conf`, `Launching /docker-entrypoint.d/25-slzb-verify-config.sh`, and `Configuration complete; ready for start up`, and that the watchdog stays healthy.
 
-> **Upgrading from app `1.0.0`, `1.1.0`, `1.1.1`, or `1.1.2`:** copy the updated `slzb_mirror/` bundle to `/local_apps/slzb_mirror/`, reload the App store, and click **Rebuild** (or **Update**) on **SLZB Offline Mirror** so Supervisor rebuilds the image with app `1.1.3`. A plain **Restart** reuses the old image and does not pick up `Dockerfile`, `apparmor.txt`, or `rootfs` changes.
+> **Upgrading from app `1.0.0`, `1.1.0`, `1.1.1`, or `1.1.2`:** open **Settings → Apps → App store → ⋮ → Reload** to pull the latest repository commit, then open **SLZB Offline Mirror** and click **Update** (or **Rebuild**) so Supervisor rebuilds the image with app `1.1.3`. A plain **Restart** reuses the old image and does not pick up `Dockerfile`, `apparmor.txt`, or `rootfs` changes.
 >
 > - Apps `1.0.0`/`1.1.0` ran `chmod 0755 /data` at startup, which Supervisor's AppArmor profile denies (`chmod: /data: Permission denied`) because `/data/` is intentionally read-only. App `1.1.1` removed that `chmod` and never modifies `/data` or `/data/options.json`.
 > - App `1.1.1` could still start the **stock Nginx HTML server** (`GET /healthz` → `404`, `open() "/usr/share/nginx/html/healthz" failed`) under AppArmor: the profile granted `/docker-entrypoint.d/** r,` but not `r` on `/docker-entrypoint.d/` itself, so `/docker-entrypoint.sh` silently skipped `20-envsubst-on-templates.sh`. App `1.1.2` granted `/docker-entrypoint.d/ r,` and `/etc/nginx/conf.d/ rw,`, and added fail-closed entrypoint checks so Nginx only starts after the mirror template is rendered and verified.
@@ -131,6 +133,14 @@ http:
 
 - **Accepted:** `https://slzb-mirror.example.com`, `https://slzb-mirror.example.com:8443`, `https://ha.example.com/slzb-mirror`, `https://ha.example.com:8443/iot/slzb_mirror`.
 - **Rejected (fails closed at container startup and in the Supervisor schema):** `http://` URLs, embedded credentials (`user:pass@`), query strings (`?`), fragments (`#`), trailing slashes (including `/slzb-mirror/`), duplicate separators (`//`), `.` or `..` segments, percent-encoded characters (`%2e`, `%2f`), backslashes, whitespace, ports outside `1-65535`, and prefix segments that do not start and end with alphanumerics (letters, digits, with `.`, `_`, `-` allowed between them).
+
+### Troubleshooting: Reconfigure shows only "Host"
+
+If **Settings → Devices & services → SMLIGHT SLZB → Configure** shows only **Host** and no **Firmware catalog URL** field, Home Assistant is still running the built-in `smlight` integration — the custom integration override is not installed or has not been loaded:
+
+1. Open **HACS** and search for **SMLIGHT Offline Mirror**. Confirm it is installed (its page shows **Update** / **Uninstall** rather than **Download**). If missing, add `https://github.com/Genesys225/smlight-offline-mirror` under **HACS → ⋮ → Custom repositories** (category **Integration**) and click **Download**.
+2. Restart Home Assistant via **Settings → System → ⋮ → Restart Home Assistant**. Reloading the browser page alone does not load a newly installed custom integration.
+3. Re-open **Settings → Devices & services → SMLIGHT SLZB → Configure** and confirm **Firmware catalog URL** appears below **Host**, pre-filled with `https://updates.smlight.tech/services/api/slzb-06x-ota.php` (or your saved mirror URL). If it is still missing, check **Settings → System → Logs** for `smlight` setup errors.
 
 ## Verify and pre-stage artifacts
 
@@ -174,5 +184,5 @@ Pre-staging both the target version and the previous version ensures updates and
 ## Rollback
 
 - **App only:** **Settings → Apps → SLZB Offline Mirror → Stop** (or **Uninstall**; deleting app data removes only the rebuildable cache).
-- **Home Assistant catalog override:** reconfigure the device's **Firmware catalog URL** back to `https://updates.smlight.tech/services/api/slzb-06x-ota.php`, or remove `/config/custom_components/smlight/` and restart Home Assistant.
+- **Home Assistant catalog override:** reconfigure the device's **Firmware catalog URL** back to `https://updates.smlight.tech/services/api/slzb-06x-ota.php`, or uninstall **SMLIGHT Offline Mirror** in HACS (**HACS → SMLIGHT Offline Mirror → ⋮ → Uninstall**) and restart Home Assistant.
 - **Reverse proxy / DNS / firewall:** remove the `slzb-mirror.example.com` proxy host (or the `location /slzb-mirror/` block on `ha.example.com`) and revert your local DNS and firewall changes.

@@ -38,42 +38,29 @@ The mirror server never runs inside Home Assistant Core's Python process: it has
 
 ## Installation
 
-### 1. Install the `smlight` custom integration
+Both deployables are installed and managed entirely through the Home Assistant UI (HACS and the App store). No SSH access, `scp`, or manual file copying is required.
 
-#### Option A — HACS (custom repository)
+### 1. Install the `smlight` custom integration (HACS)
 
 1. In Home Assistant, open **HACS → ⋮ → Custom repositories**.
-2. Add `https://github.com/Genesys225/smlight-offline-mirror` with category **Integration**.
-3. Find **SMLIGHT Offline Mirror** in HACS, install it, and **restart Home Assistant**.
-
-#### Option B — Manual copy
-
-Copy `custom_components/smlight/` into your Home Assistant configuration directory so the path is `/config/custom_components/smlight/`, then restart Home Assistant:
-
-```sh
-scp -rp custom_components/smlight root@<HA_HOST_IP>:/config/custom_components/
-```
-
-On HA OS with the SSH & Web Terminal app, `/config` is symlinked to `/homeassistant`.
+2. Add `https://github.com/Genesys225/smlight-offline-mirror` with category **Integration** and close the dialog.
+3. Find **SMLIGHT Offline Mirror** in HACS, open it, and click **Download** (**Install** in older HACS versions).
+4. Restart Home Assistant via **Settings → System → ⋮ → Restart Home Assistant** so the custom integration loads.
 
 #### Verify stock defaults first
 
 After restarting, open **Settings → Devices & services → SMLIGHT SLZB** and confirm all existing devices load normally without re-authentication prompts. Until you edit an entry, none has `catalog_url` stored, so every device still reads the official SMLIGHT catalog.
 
-### 2. Install the SLZB Offline Mirror app (Home Assistant OS)
+### 2. Install the SLZB Offline Mirror app (App store repository)
 
-1. Copy `slzb_mirror/` to `/local_apps/slzb_mirror/` on your HA OS host (preserving executable permissions):
-   ```sh
-   scp -rp slzb_mirror root@<HA_HOST_IP>:/local_apps/
-   ```
-2. In Home Assistant, open **Settings → Apps → App store → ⋮ → Reload**.
-3. Open **SLZB Offline Mirror** under **Local apps**, click **Install**, set `mirror_public_origin` to your mirror's HTTPS origin (for example `https://slzb-mirror.example.com`, or `https://ha.example.com/slzb-mirror` when sharing Home Assistant's hostname; no trailing slash), and click **Start**.
-4. Verify the backend responds from an allowed LAN host:
+1. In Home Assistant, open **Settings → Apps → App store → ⋮ → Repositories**.
+2. Add `https://github.com/Genesys225/smlight-offline-mirror` and close the dialog. Supervisor reads the root `repository.yaml` and discovers the app manifest at `slzb_mirror/config.yaml`.
+3. Open **Settings → Apps → App store**, select **SLZB Offline Mirror**, and click **Install**. Supervisor clones the repository and builds the image locally from `slzb_mirror/Dockerfile`.
+4. On the app's **Configuration** tab, set `mirror_public_origin` to your mirror's HTTPS origin (for example `https://slzb-mirror.example.com`, or `https://ha.example.com/slzb-mirror` when sharing Home Assistant's hostname; no trailing slash), save, and click **Start** on the **Info** tab.
+5. Verify the backend responds from an allowed LAN host:
    ```sh
    curl -fsS http://<HA_HOST_IP>:8099/healthz   # -> ok
    ```
-
-The repository also includes a root `repository.yaml` and uses a layout compatible with Home Assistant Supervisor's custom app-repository discovery (`slzb_mirror/config.yaml` is the only non-hidden `config.*` app manifest). Adding `https://github.com/Genesys225/smlight-offline-mirror` under **Settings → Apps → App store → ⋮ → Repositories** is supported by Supervisor's repository format, though copying to `/local_apps/slzb_mirror/` is the recommended and directly verified installation path.
 
 For HTTPS reverse-proxy configurations (raw Nginx, Nginx Proxy Manager, Caddy), certificate trust requirements, LAN-only access lists, local DNS overrides (no `AAAA` / type-65 ECH leaks), isolated-VLAN firewall rules, and SHA-256 pre-staging commands, see [`slzb_mirror/DOCS.md`](slzb_mirror/DOCS.md) and [`slzb_mirror/examples/`](slzb_mirror/examples/README.md).
 
@@ -92,12 +79,20 @@ For HTTPS reverse-proxy configurations (raw Nginx, Nginx Proxy Manager, Caddy), 
 4. Confirm the device's **Core firmware** update entity shows the expected installed and latest versions, and that the mirror app's **Log** tab records `GET /services/api/slzb-06x-ota.php?...` with `cache=MISS` followed by `cache=HIT`.
 5. Before clicking **Install** on an isolated-VLAN coordinator, pre-stage both the target and previous firmware binaries through the mirror and verify their SHA-256 hashes ([`slzb_mirror/DOCS.md`](slzb_mirror/DOCS.md#verify-and-pre-stage-artifacts)), export a device backup, and disable automatic radio updates.
 
+#### Troubleshooting: Reconfigure shows only "Host"
+
+If **Configure** (Reconfigure) shows only **Host** with no **Firmware catalog URL** field, Home Assistant is still running the built-in `smlight` integration because the custom integration is not installed or has not been loaded:
+
+1. Open **HACS** and search for **SMLIGHT Offline Mirror**. Confirm it is installed (its page shows **Update** / **Uninstall** rather than **Download**). If it is not installed, add `https://github.com/Genesys225/smlight-offline-mirror` under **HACS → ⋮ → Custom repositories** (category **Integration**) and click **Download**.
+2. Restart Home Assistant via **Settings → System → ⋮ → Restart Home Assistant**. Refreshing the browser alone does not load a newly installed custom integration.
+3. Re-open **Settings → Devices & services → SMLIGHT SLZB**, select the coordinator, and click **Configure**. Confirm **Firmware catalog URL** appears below **Host**, pre-filled with `https://updates.smlight.tech/services/api/slzb-06x-ota.php` (or your saved mirror URL). If it is still missing, check **Settings → System → Logs** for `smlight` setup errors.
+
 ## Upgrade and rebase policy
 
-Each release is pinned to an exact Home Assistant Core tag and numbered `<core_version>-mirror.N` (initial release: `2026.12.2-mirror.1`; current release: `2026.12.2-mirror.5`, mirror app `1.1.3`; integration unchanged from `2026.12.2-mirror.2`).
+Each release is pinned to an exact Home Assistant Core tag and numbered `<core_version>-mirror.N` (initial release: `2026.12.2-mirror.1`; current release: `2026.12.2-mirror.6`, mirror app `1.1.3`; integration unchanged from `2026.12.2-mirror.2`).
 
-- **Before upgrading Home Assistant Core:** check whether `homeassistant/components/smlight/` or its `pysmlight` pin changed between your current Core tag and the target tag. Rebase the patch onto the new tag, run the full test/lint suite, bump `-mirror.N`, and deploy the rebased override alongside or immediately after the Core upgrade.
-- **If Core must be upgraded before the override is rebased:** remove `/config/custom_components/smlight/` first and restart so the built-in integration loads. Stored `catalog_url` keys in config entries are ignored safely by the stock integration.
+- **Before upgrading Home Assistant Core:** check whether `homeassistant/components/smlight/` or its `pysmlight` pin changed between your current Core tag and the target tag. Rebase the patch onto the new tag, run the full test/lint suite, publish a new `-mirror.N` release, and update **SMLIGHT Offline Mirror** in HACS alongside or immediately after the Core upgrade, then restart Home Assistant.
+- **If Core must be upgraded before the override is rebased:** uninstall **SMLIGHT Offline Mirror** in HACS (**HACS → SMLIGHT Offline Mirror → ⋮ → Uninstall**) and restart Home Assistant so the built-in integration loads. Stored `catalog_url` keys in config entries are ignored safely by the stock integration.
 - **Upstream tracking:** re-check Home Assistant Core and `pysmlight` on each rebase; if native catalog-URL support lands upstream, retire this override.
 
 Full step-by-step commands are in [`docs/rebasing.md`](docs/rebasing.md).
@@ -105,8 +100,8 @@ Full step-by-step commands are in [`docs/rebasing.md`](docs/rebasing.md).
 ## Rollback
 
 - **Stop using the mirror for one device:** open **Configure** (Reconfigure) on that device and set **Firmware catalog URL** back to `https://updates.smlight.tech/services/api/slzb-06x-ota.php`.
-- **Remove the integration override:** delete `/config/custom_components/smlight/` and restart Home Assistant. Existing config entries (including any saved `catalog_url` key) load cleanly on the built-in `smlight` integration.
-- **Stop or remove the mirror app:** **Settings → Apps → SLZB Offline Mirror → Stop** (or **Uninstall**; deleting app data removes only the rebuildable cache). Revert the reverse-proxy host, local DNS override, and firewall exception when no longer needed.
+- **Remove the integration override:** in **HACS**, open **SMLIGHT Offline Mirror**, click **⋮ → Uninstall**, and restart Home Assistant. Existing config entries (including any saved `catalog_url` key) load cleanly on the built-in `smlight` integration.
+- **Stop or remove the mirror app:** **Settings → Apps → SLZB Offline Mirror → Stop** (or **Uninstall**; deleting app data removes only the rebuildable cache). To remove the repository entry afterward, open **Settings → Apps → App store → ⋮ → Repositories** and delete `https://github.com/Genesys225/smlight-offline-mirror`. Revert the reverse-proxy host, local DNS override, and firewall exception when no longer needed.
 - **Roll back device firmware:** because the previous SLZB-OS image was pre-staged and SHA-256-verified in the mirror cache, call `update.install` on the device's core firmware update entity with `version: "vX.Y.Z"` (the previous version), or download the `.bin` from the mirror and use **Settings and Tools → Firmware update → SLZB OS update (OTA) → Flash the custom firmware** in the SLZB Web UI.
 
 ## Development and testing

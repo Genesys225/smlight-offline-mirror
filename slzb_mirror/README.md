@@ -1,6 +1,6 @@
 # SLZB Offline Mirror — HA OS Supervisor App Bundle
 
-Local Supervisor app (`local_slzb_mirror`) for Home Assistant OS. Operator instructions are in [`DOCS.md`](DOCS.md).
+Supervisor app (`slzb_mirror/config.yaml`, Supervisor slug `51a25c0e_slzb_mirror`) for Home Assistant OS. Operator instructions are in [`DOCS.md`](DOCS.md).
 
 ## Layout
 
@@ -37,14 +37,10 @@ entries exist — so normal restarts perform zero `chmod`/`chown` on `/data/cach
 
 ## Install on Home Assistant OS
 
-Copy the contents of this directory to `/local_apps/slzb_mirror/` on your HA OS host (preserving modes):
+Install the app entirely through the Home Assistant **App store** UI (no SSH, `scp`, or manual file copying):
 
-```sh
-scp -rp . root@<HA_HOST_IP>:/local_apps/slzb_mirror/
-```
+1. Open **Settings → Apps → App store → ⋮ → Repositories**, add `https://github.com/Genesys225/smlight-offline-mirror`, and close the dialog.
+2. Open **Settings → Apps → App store**, select **SLZB Offline Mirror**, and click **Install**. Supervisor clones the repository and builds the image locally from `Dockerfile`.
+3. On the app's **Configuration** tab, set `mirror_public_origin` (an `https://` origin with an optional path prefix such as `https://slzb-mirror.example.com` or `https://ha.example.com/slzb-mirror`, no trailing slash), save, and click **Start** on the **Info** tab.
 
-Then reload the App store in Home Assistant (**Settings → Apps → App store → ⋮ → Reload**), install
-**SLZB Offline Mirror** from **Local apps**, set `mirror_public_origin` (an `https://` origin with an optional
-path prefix such as `https://slzb-mirror.example.com` or `https://ha.example.com/slzb-mirror`), and start it.
-See [`DOCS.md`](DOCS.md) and [`examples/`](examples/README.md) for HTTPS reverse-proxy configs, certificate trust,
-DNS/firewall prerequisites, SHA-256 pre-staging, and rollback.
+See [`DOCS.md`](DOCS.md) and [`examples/`](examples/README.md) for HTTPS reverse-proxy configs, certificate trust, DNS/firewall prerequisites, SHA-256 pre-staging, and rollback.

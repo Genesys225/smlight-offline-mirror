@@ -1,8 +1,30 @@
 # Validation and test evidence
 
-This document summarizes what was validated for the `2026.12.2-mirror.5` release (2026-12-20), which preserves the `2026.12.2-mirror.4`, `2026.12.2-mirror.3`, `2026.12.2-mirror.2`, and `2026.12.2-mirror.1` baselines below, and what remains operator-verified during rollout.
+This document summarizes what was validated for the `2026.12.2-mirror.6` release (2026-12-20), which preserves the `2026.12.2-mirror.5`, `2026.12.2-mirror.4`, `2026.12.2-mirror.3`, `2026.12.2-mirror.2`, and `2026.12.2-mirror.1` baselines below, and what remains operator-verified during rollout.
 
-## `2026.12.2-mirror.5` — `CAP_FOWNER`-free cache permission fix (mirror app `1.1.3`, 2026-12-20)
+## `2026.12.2-mirror.6` — UI-only installation documentation correction (mirror app `1.1.3`, 2026-12-20)
+
+Release `2026.12.2-mirror.6` corrects the published installation and operator documentation to match the owner's UI-managed deployment requirement. Neither the `smlight` custom integration (`manifest.json` remains `2026.12.2-mirror.2`) nor the `slzb_mirror` Supervisor app (`1.1.3`) changed code, configuration schema, or image contents from `2026.12.2-mirror.5`.
+
+### Documentation changes
+
+- **UI-only installation paths:** removed all `scp`, `/local_apps/`, and manual-copy installation/deployment instructions (including the former "Option B — Manual copy" and "recommended `/local_apps`" wording) from `README.md`, `slzb_mirror/README.md`, and `slzb_mirror/DOCS.md`. The integration is installed solely via **HACS → ⋮ → Custom repositories**; the mirror app is installed solely via **Settings → Apps → App store → ⋮ → Repositories**.
+- **UI-only upgrade and rollback:** upgrade, Core-upgrade fallback, and override-removal steps now use HACS (**Download** / **Update** / **⋮ → Uninstall**) and the App store (**Reload** / **Update** / **Uninstall**) rather than deleting `/config/custom_components/smlight/` or copying bundles.
+- **Reconfigure troubleshooting:** documented the observed case where **Configure** (Reconfigure) shows only **Host** because the custom integration is not installed or loaded, with UI-only steps to verify the HACS installation, restart Home Assistant (**Settings → System → ⋮ → Restart Home Assistant**), and confirm the **Firmware catalog URL** field appears.
+- **HTTPS dedicated/shared-host examples:** preserved all raw Nginx, Nginx Proxy Manager, and Caddy examples unchanged; clarified that `mirror_public_origin` is set on the app's **Configuration** tab and the catalog URL on the device's **Configure** (Reconfigure) dialog.
+
+### Schemas and repository layout — passed
+
+- `slzb_mirror/config.yaml` (app `1.1.3`) validated against Supervisor `SCHEMA_APP_CONFIG` and `SCHEMA_APP_CONFIG_QUIET`; `repository.yaml` validated against `SCHEMA_REPOSITORY_CONFIG`; slug/image checks passed (`51a25c0e_slzb_mirror` for `https://github.com/Genesys225/smlight-offline-mirror`). Because `config.yaml` has no `image` key, Supervisor's `need_build` path builds `slzb_mirror/Dockerfile` locally on install, and `apparmor.txt` / `DOCS.md` are read from the cloned repository (`App.path_apparmor` / `App.path_documentation`).
+- `hacs.json` and `custom_components/smlight/manifest.json` (`2026.12.2-mirror.2`) pass HACS's `HACS_MANIFEST_JSON_SCHEMA`, `INTEGRATION_MANIFEST_JSON_SCHEMA`, and `INTEGRATION_MANIFEST_CATEGORIES_SCHEMA`; `custom_components/smlight/` layout matches HACS `content_in_root: false` integration discovery.
+- Supervisor store discovery matches only `slzb_mirror/config.yaml`; all **12 JSON** and **4 YAML** files parse; all relative Markdown links and anchors across **7 Markdown files** resolve; an automated audit confirms zero `scp`, `/local_apps`, or manual-copy deployment instructions remain in the published README and operator docs.
+
+### Validation boundary for `2026.12.2-mirror.6`
+
+- **Schema/layout validation only:** both published UI installation flows were validated against the Supervisor (`fb11748`) and HACS manifest schemas and repository-discovery source code, plus Markdown link/layout checks. **No live Home Assistant OS App Store UI or HACS UI installation was performed for this documentation-only release.**
+- Runtime, AppArmor, and HTTPS reverse-proxy evidence for the unchanged artifacts remains exactly as recorded in the `2026.12.2-mirror.5` and prior baselines below; no containers, live systems, or physical coordinators were touched for `-mirror.6`.
+
+## Prior `2026.12.2-mirror.5` baseline — `CAP_FOWNER`-free cache permission fix (mirror app `1.1.3`, 2026-12-20)
 
 Release `2026.12.2-mirror.5` changes only the `slzb_mirror` Supervisor app (`1.1.2` → `1.1.3`), keeping the `-mirror.4` Nginx template-rendering fix intact. The `smlight` custom integration is unchanged from `2026.12.2-mirror.2` (`manifest.json` remains `2026.12.2-mirror.2`).
 
@@ -295,7 +317,7 @@ Reference SHA-256 hashes verified on both `MISS` and `HIT` (SMLIGHT publishes no
 
 ## Not performed by automated validation
 
-- Installing the app or override on a live Home Assistant OS system, adding the repository through the Home Assistant App Store UI, or clicking through the Nginx Proxy Manager web UI (the NPM Advanced snippet was validated in an equivalent Nginx `server` context).
+- Installing the app or override on a live Home Assistant OS system, adding the repositories through the Home Assistant App Store UI or HACS UI, or clicking through the Nginx Proxy Manager web UI (the NPM Advanced snippet was validated in an equivalent Nginx `server` context; both UI repository flows were schema/layout validated only).
 - A full firmware flash/reboot of a physical SLZB coordinator from the HA update entity using a prefixed HTTPS `fwUrl` (a bounded non-flashing HTTPS `fwUrl` probe on SLZB-MR5U `v3.3.1` confirmed TLS download start without flashing in `-mirror.1`).
 - Installing a private root CA certificate on physical SLZB hardware; the Docker HTTPS checks used an ephemeral test CA trusted by the test client.
 - Zigbee/Thread/Z-Wave radio flashing, SMHUB updates, or Mode C transparent `updates.smlight.tech` TLS interception.
