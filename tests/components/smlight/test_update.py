@@ -60,7 +60,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import get_mock_event_function
-from .conftest import MIRROR_CATALOG_URL, MOCK_HOST, setup_integration
+from .conftest import (
+    MIRROR_CATALOG_URL,
+    MOCK_HOST,
+    PREFIXED_MIRROR_CATALOG_URL,
+    setup_integration,
+)
 
 pytestmark = [
     pytest.mark.usefixtures(
@@ -897,13 +902,25 @@ async def test_zwave_update_naming_mr10(
 @patch("homeassistant.components.smlight.update.asyncio.sleep", return_value=None)
 @pytest.mark.parametrize("platforms", [[Platform.UPDATE]])
 @pytest.mark.parametrize(
-    ("catalog_url", "expected_origin"),
+    ("catalog_url", "expected_origin", "expected_catalog_path"),
     [
-        pytest.param(None, "https://updates.smlight.tech", id="stock_default"),
+        pytest.param(
+            None,
+            "https://updates.smlight.tech",
+            "/services/api/slzb-06x-ota.php",
+            id="stock_default",
+        ),
         pytest.param(
             MIRROR_CATALOG_URL,
             "https://slzb-mirror.example.com",
+            "/services/api/slzb-06x-ota.php",
             id="mirror_override",
+        ),
+        pytest.param(
+            PREFIXED_MIRROR_CATALOG_URL,
+            "https://ha.example.com",
+            "/slzb-mirror/services/api/slzb-06x-ota.php",
+            id="prefixed_mirror_override",
         ),
     ],
 )
@@ -914,6 +931,7 @@ async def test_update_install_uses_configured_catalog(
     mock_config_entry: MockConfigEntry,
     catalog_url: str | None,
     expected_origin: str,
+    expected_catalog_path: str,
 ) -> None:
     """Test real Api2 + FirmwareCatalog send catalog-specific fwUrl on install."""
     info = load_json_object_fixture("info.json", DOMAIN)
@@ -977,7 +995,7 @@ async def test_update_install_uses_configured_catalog(
         assert len(catalog_calls) == 2
         assert all(
             call_url.origin() == URL(expected_origin)
-            and call_url.path == "/services/api/slzb-06x-ota.php"
+            and call_url.path == expected_catalog_path
             for call_url in catalog_calls
         )
 

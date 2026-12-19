@@ -21,11 +21,12 @@ Local modifications relative to upstream tag `2026.12.2`:
 - Added a `catalog_url` field to the Reconfigure flow with HTTPS endpoint
   validation and credential/auth-step preservation (`config_flow.py`,
   `strings.json`, `translations/en.json`).
-- Added `version: "2026.12.2-mirror.1"` and an override `issue_tracker` URL to
+- Added `version: "2026.12.2-mirror.2"` and an override `issue_tracker` URL to
   `manifest.json`, preserving upstream dependency pins (`pysmlight==0.6.3`,
   `bleak-smlight==1.1.0`).
 - Extended `tests/components/smlight/` with catalog default, custom mirror,
-  multi-entry isolation, Reconfigure validation/persistence, and `fwUrl` tests.
+  multi-entry isolation, Reconfigure validation/persistence (including optional
+  HTTPS path prefixes), and `fwUrl` tests.
 
 Upstream `codeowners` (`@tl-sl`) are credited for authorship of the original
 integration; please report issues with this override to this repository rather

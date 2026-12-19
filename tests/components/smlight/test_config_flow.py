@@ -29,6 +29,7 @@ from .conftest import (
     MOCK_HOSTNAME,
     MOCK_PASSWORD,
     MOCK_USERNAME,
+    PREFIXED_MIRROR_CATALOG_URL,
 )
 
 DISCOVERY_INFO = ZeroconfServiceInfo(
@@ -820,6 +821,27 @@ async def test_reauth_connect_error(
             MIRROR_CATALOG_URL,
             id="surrounding_whitespace_normalized",
         ),
+        pytest.param(
+            None,
+            PREFIXED_MIRROR_CATALOG_URL,
+            FW_URL,
+            PREFIXED_MIRROR_CATALOG_URL,
+            id="unset_prefills_stock_saves_prefixed_mirror",
+        ),
+        pytest.param(
+            PREFIXED_MIRROR_CATALOG_URL,
+            PREFIXED_MIRROR_CATALOG_URL,
+            PREFIXED_MIRROR_CATALOG_URL,
+            PREFIXED_MIRROR_CATALOG_URL,
+            id="stored_prefixed_mirror_prefilled_and_kept",
+        ),
+        pytest.param(
+            None,
+            f"{PREFIXED_MIRROR_CATALOG_URL}/",
+            FW_URL,
+            PREFIXED_MIRROR_CATALOG_URL,
+            id="prefixed_trailing_slash_normalized",
+        ),
     ],
 )
 async def test_reconfigure_flow(
@@ -922,6 +944,30 @@ async def test_reconfigure_flow(
         pytest.param(
             "https://slzb-mirror.example.com/../services/api/slzb-06x-ota.php",
             id="path_traversal",
+        ),
+        pytest.param(
+            "https://ha.example.com/slzb/../mirror/services/api/slzb-06x-ota.php",
+            id="prefixed_path_traversal",
+        ),
+        pytest.param(
+            "https://ha.example.com/slzb/./mirror/services/api/slzb-06x-ota.php",
+            id="prefixed_dot_segment",
+        ),
+        pytest.param(
+            "https://ha.example.com/slzb/%2e%2e/mirror/services/api/slzb-06x-ota.php",
+            id="prefixed_encoded_traversal",
+        ),
+        pytest.param(
+            "https://ha.example.com/slzb%2fmirror/services/api/slzb-06x-ota.php",
+            id="prefixed_encoded_slash",
+        ),
+        pytest.param(
+            "https://ha.example.com/slzb//mirror/services/api/slzb-06x-ota.php",
+            id="prefixed_duplicate_separator",
+        ),
+        pytest.param(
+            "https://ha.example.com//services/api/slzb-06x-ota.php",
+            id="duplicate_separator_before_catalog",
         ),
         pytest.param(
             "https://slzb-mirror.example.com:99999/services/api/slzb-06x-ota.php",

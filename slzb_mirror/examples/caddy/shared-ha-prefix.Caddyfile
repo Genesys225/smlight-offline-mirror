@@ -1,0 +1,47 @@
+# Caddy: reuse your Home Assistant HTTPS hostname with an optional path prefix.
+# Home Assistant Core does NOT route /slzb-mirror/ itself; Caddy routes
+# "/slzb-mirror/*" to the mirror (:8099, prefix stripped) and everything else
+# to Home Assistant (:8123, WebSockets handled automatically by reverse_proxy).
+# Replace <HA_HOST_IP> and 192.0.2.0/24 with your values.
+# Set mirror_public_origin to "https://ha.example.com/slzb-mirror" (no trailing slash).
+
+ha.example.com {
+	@mirror path /slzb-mirror/*
+	handle @mirror {
+		@mirror_lan remote_ip 192.0.2.0/24
+		handle @mirror_lan {
+			# handle_path strips "/slzb-mirror" before forwarding:
+			#   /slzb-mirror/services/api/slzb-06x-ota.php -> /services/api/slzb-06x-ota.php
+			#   /slzb-mirror/firmware/slzb06x/...          -> /firmware/slzb06x/...
+			handle_path /slzb-mirror/* {
+				reverse_proxy <HA_HOST_IP>:8099 {
+					header_up Host {host}
+					header_up X-Forwarded-Proto https
+					header_up X-Forwarded-Prefix /slzb-mirror
+					header_up Accept-Encoding ""
+					transport http {
+						dial_timeout 5s
+						read_timeout 60s
+						write_timeout 60s
+					}
+				}
+			}
+		}
+		respond 403
+	}
+
+	# Restrict Home Assistant itself to trusted admin VLANs.
+	handle {
+		@ha_lan remote_ip 192.0.2.0/24
+		handle @ha_lan {
+			reverse_proxy <HA_HOST_IP>:8123 {
+				transport http {
+					dial_timeout 5s
+					read_timeout 3600s
+					write_timeout 3600s
+				}
+			}
+		}
+		respond 403
+	}
+}

@@ -104,7 +104,14 @@ def _normalize_catalog_url(value: str) -> str | None:
         return None
 
     path = parsed.path.rstrip("/")
-    if not path.endswith(CATALOG_PATH) or ".." in path.split("/"):
+    if not path.endswith(CATALOG_PATH):
+        return None
+
+    prefix = path[: -len(CATALOG_PATH)]
+    if any(
+        not segment or segment in {".", ".."} or "%" in segment or "\\" in segment
+        for segment in prefix.split("/")[1:]
+    ):
         return None
 
     host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname

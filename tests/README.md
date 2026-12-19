@@ -29,4 +29,4 @@ pylint homeassistant/components/smlight
 python -m script.hassfest --integration-path homeassistant/components/smlight
 ```
 
-Note: upstream Core manifests omit `"version"` (hassfest rejects `"version"` in built-in Core manifests), whereas `custom_components/smlight/manifest.json` requires `"version": "2026.12.2-mirror.1"`. For hassfest inside a Core checkout, validate the pristine upstream `manifest.json` or run hassfest with the Core copy of `manifest.json`.
+Note: upstream Core manifests omit `"version"` (hassfest rejects `"version"` in built-in Core manifests), whereas `custom_components/smlight/manifest.json` requires `"version": "2026.12.2-mirror.2"`. For hassfest inside a Core checkout, validate the pristine upstream `manifest.json` or run hassfest with the Core copy of `manifest.json`.

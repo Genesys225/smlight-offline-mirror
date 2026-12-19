@@ -28,20 +28,17 @@ case "$ORIGIN" in
 esac
 
 case "$ORIGIN" in
-    ""|*[[:space:]]*|*'@'*|*'?'*|*'#'*|*\\*)
-        fail "invalid mirror_public_origin (no whitespace, credentials, query, or fragment allowed)"
+    ""|*[[:space:]]*|*'@'*|*'?'*|*'#'*|*\\*|*'%'*)
+        fail "invalid mirror_public_origin (no whitespace, credentials, query, fragment, backslashes, or percent-encoding allowed)"
         ;;
 esac
+
+ORIGIN_RE='^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9]+([._-][a-zA-Z0-9]+)*)*$'
+printf '%s' "$ORIGIN" | grep -Eq "$ORIGIN_RE" \
+    || fail "mirror_public_origin does not match $ORIGIN_RE (optional path prefix segments must start/end with alphanumerics; no trailing slash, duplicate separators, '.', or '..')"
 
 ORIGIN_HOSTPORT="${ORIGIN#https://}"
-case "$ORIGIN_HOSTPORT" in
-    ""|*'/'*)
-        fail "mirror_public_origin must not contain a path or trailing slash"
-        ;;
-esac
-
-printf '%s' "$ORIGIN" | grep -Eq '^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$' \
-    || fail "mirror_public_origin does not match ^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$"
+ORIGIN_HOSTPORT="${ORIGIN_HOSTPORT%%/*}"
 
 case "$ORIGIN_HOSTPORT" in
     *:*)
