@@ -1,0 +1,55 @@
+SMLIGHT Offline Mirror
+======================
+
+This project combines two independent deployables: a Home Assistant custom
+integration override and a Home Assistant OS Supervisor app packaging an Nginx
+caching mirror. Third-party components retain their original licenses.
+
+1. Home Assistant `smlight` integration (Apache-2.0)
+----------------------------------------------------
+`custom_components/smlight/` and `tests/components/smlight/` are derived from
+Home Assistant Core (https://github.com/home-assistant/core), tag `2026.12.2`
+(commit `9bb855bb1b7c3ac0427c71e3f6a77af9b6a27dcd`).
+
+Copyright (c) 2013-2026 Paulus Schoutsen and the Home Assistant Authors.
+Licensed under the Apache License, Version 2.0 (see `LICENSE`).
+
+Local modifications relative to upstream tag `2026.12.2`:
+- Added per-entry `catalog_url` config data key (`const.py`) and injected a
+  per-entry `pysmlight.FirmwareCatalog(session=..., base_url=...)` in
+  `async_setup_entry`, defaulting to stock `pysmlight.const.FW_URL` (`__init__.py`).
+- Added a `catalog_url` field to the Reconfigure flow with HTTPS endpoint
+  validation and credential/auth-step preservation (`config_flow.py`,
+  `strings.json`, `translations/en.json`).
+- Added `version: "2026.12.2-mirror.1"` and an override `issue_tracker` URL to
+  `manifest.json`, preserving upstream dependency pins (`pysmlight==0.6.3`,
+  `bleak-smlight==1.1.0`).
+- Extended `tests/components/smlight/` with catalog default, custom mirror,
+  multi-entry isolation, Reconfigure validation/persistence, and `fwUrl` tests.
+
+Upstream `codeowners` (`@tl-sl`) are credited for authorship of the original
+integration; please report issues with this override to this repository rather
+than the upstream Home Assistant issue tracker.
+
+2. Runtime Python dependencies
+------------------------------
+- `pysmlight==0.6.3` (https://github.com/smlight-workspace/pysmlight)
+  Copyright (c) Tim Lunn and pysmlight contributors.
+  Licensed under the Apache License, Version 2.0 (see `licenses/pysmlight-LICENSE.txt`).
+- `bleak-smlight==1.1.0` (https://github.com/Bluetooth-Devices/bleak-smlight)
+  Copyright (c) Bluetooth Devices Authors.
+  Licensed under the MIT License (see `licenses/bleak-smlight-LICENSE.txt`).
+
+3. Nginx (BSD-2-Clause)
+-----------------------
+`slzb_mirror/Dockerfile` uses the official `nginx:1.30.9-alpine` container image
+(https://nginx.org/, https://github.com/nginx/nginx) and installs `jq` from
+Alpine Linux packages at build time. Nginx is not vendored in this repository.
+
+Copyright (C) 2002-2021 Igor Sysoev
+Copyright (C) 2011-2026 Nginx, Inc.
+All rights reserved.
+Licensed under the BSD 2-Clause License (see `licenses/nginx-LICENSE.txt`).
+
+`jq` is licensed under the MIT License (https://github.com/jqlang/jq).
+Alpine Linux packages retain their respective licenses.

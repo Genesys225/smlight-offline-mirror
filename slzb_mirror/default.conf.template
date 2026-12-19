@@ -1,0 +1,122 @@
+proxy_cache_path /var/cache/nginx/slzb levels=1:2 keys_zone=slzb:10m max_size=2g inactive=180d use_temp_path=off;
+
+# Transparent Host keeps upstream links; any local mirror Host gets rewritten links.
+map $host $slzb_fw_prefix {
+    default                     "${MIRROR_PUBLIC_ORIGIN}/firmware/";
+    "updates.smlight.tech"      "https://updates.smlight.tech/firmware/";
+    "www.updates.smlight.tech"  "https://updates.smlight.tech/firmware/";
+}
+
+log_format slzb_cache '$remote_addr $host "$request" $status bytes=$body_bytes_sent '
+                      'cache=$upstream_cache_status upstream_time=$upstream_response_time';
+
+server {
+    listen 80;
+    server_name _;
+
+    access_log /var/log/nginx/access.log slzb_cache;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Mutable firmware catalogs: short TTL + synchronous revalidation, stale-on-error.
+    location = /services/api/slzb-06x-ota.php {
+        # Edge proxy terminates TLS and sends X-Forwarded-Proto: https.
+        if ($http_x_forwarded_proto != "https") {
+            return 308 https://$host$request_uri;
+        }
+
+        limit_except GET {
+            deny all;
+        }
+
+        proxy_pass $slzb_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host updates.smlight.tech;
+        proxy_set_header Accept-Encoding "";
+        proxy_ssl_server_name on;
+        proxy_ssl_name updates.smlight.tech;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_ssl_verify_depth 3;
+
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+        proxy_next_upstream off;
+
+        proxy_cache slzb;
+        proxy_cache_key $host$request_uri;
+        proxy_cache_valid 200 60s;
+        proxy_cache_valid 404 10s;
+        proxy_cache_revalidate on;
+        proxy_cache_lock on;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        proxy_cache_background_update off;
+
+        # Upstream ETag is invalid once links are rewritten; Nginx still uses it for upstream revalidation.
+        proxy_hide_header ETag;
+        proxy_hide_header Alt-Svc;
+        proxy_hide_header X-Powered-By;
+
+        sub_filter_types application/json;
+        sub_filter_once off;
+        sub_filter "https://updates.smlight.tech/firmware/" $slzb_fw_prefix;
+
+        add_header X-Cache-Status $upstream_cache_status always;
+    }
+
+    # Versioned / revisioned firmware images: immutable long-lived cache, Range support.
+    location /firmware/slzb06x/ {
+        if ($http_x_forwarded_proto != "https") {
+            return 308 https://$host$request_uri;
+        }
+
+        limit_except GET {
+            deny all;
+        }
+
+        proxy_pass $slzb_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host updates.smlight.tech;
+        proxy_ssl_server_name on;
+        proxy_ssl_name updates.smlight.tech;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_ssl_verify_depth 3;
+
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 30s;
+        proxy_next_upstream off;
+
+        proxy_cache slzb;
+        proxy_cache_key $host$request_uri;
+        proxy_cache_valid 200 365d;
+        proxy_cache_valid 404 1m;
+        proxy_cache_lock on;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        proxy_force_ranges on;
+
+        proxy_hide_header Alt-Svc;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Cache-Status $upstream_cache_status always;
+    }
+
+    # Curated surface: do not act as an open proxy for other upstream paths.
+    location / {
+        if ($http_x_forwarded_proto != "https") {
+            return 308 https://$host$request_uri;
+        }
+        return 404;
+    }
+
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=300s ipv6=off;
+    set $slzb_upstream https://updates.smlight.tech;
+}

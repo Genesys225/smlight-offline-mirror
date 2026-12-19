@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" = "nginx" ] || [ "${1:-}" = "nginx-debug" ]; then
+    . /etc/nginx/docker-entrypoint.d/18-slzb-options.sh
+fi
+
+exec /docker-entrypoint.sh "$@"
