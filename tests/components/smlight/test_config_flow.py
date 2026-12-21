@@ -4,12 +4,11 @@ from ipaddress import ip_address
 from unittest.mock import AsyncMock, MagicMock
 
 from pysmlight import Info
-from pysmlight.const import FW_URL
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.smlight.const import CONF_CATALOG_URL, DOMAIN
+from homeassistant.components.smlight.const import DOMAIN
 from homeassistant.config_entries import (
     SOURCE_DHCP,
     SOURCE_RECONFIGURE,
@@ -23,13 +22,11 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .conftest import (
-    MIRROR_CATALOG_URL,
     MOCK_DEVICE_NAME,
     MOCK_HOST,
     MOCK_HOSTNAME,
     MOCK_PASSWORD,
     MOCK_USERNAME,
-    PREFIXED_MIRROR_CATALOG_URL,
 )
 
 DISCOVERY_INFO = ZeroconfServiceInfo(
@@ -770,233 +767,17 @@ async def test_reauth_connect_error(
     assert len(mock_smlight_client.authenticate.mock_calls) == 1
 
 
-@pytest.mark.usefixtures("mock_smlight_client", "mock_setup_entry")
-@pytest.mark.parametrize(
-    (
-        "stored_catalog_url",
-        "submitted_catalog_url",
-        "expected_suggested",
-        "expected_saved",
-    ),
-    [
-        pytest.param(
-            None,
-            None,
-            FW_URL,
-            FW_URL,
-            id="unset_prefills_and_saves_stock",
-        ),
-        pytest.param(
-            None,
-            MIRROR_CATALOG_URL,
-            FW_URL,
-            MIRROR_CATALOG_URL,
-            id="unset_prefills_stock_saves_mirror",
-        ),
-        pytest.param(
-            MIRROR_CATALOG_URL,
-            MIRROR_CATALOG_URL,
-            MIRROR_CATALOG_URL,
-            MIRROR_CATALOG_URL,
-            id="stored_mirror_prefilled_and_kept",
-        ),
-        pytest.param(
-            MIRROR_CATALOG_URL,
-            FW_URL,
-            MIRROR_CATALOG_URL,
-            FW_URL,
-            id="stored_mirror_reset_to_stock",
-        ),
-        pytest.param(
-            None,
-            f"{MIRROR_CATALOG_URL}/",
-            FW_URL,
-            MIRROR_CATALOG_URL,
-            id="trailing_slash_normalized",
-        ),
-        pytest.param(
-            None,
-            f"  {MIRROR_CATALOG_URL}  ",
-            FW_URL,
-            MIRROR_CATALOG_URL,
-            id="surrounding_whitespace_normalized",
-        ),
-        pytest.param(
-            None,
-            PREFIXED_MIRROR_CATALOG_URL,
-            FW_URL,
-            PREFIXED_MIRROR_CATALOG_URL,
-            id="unset_prefills_stock_saves_prefixed_mirror",
-        ),
-        pytest.param(
-            PREFIXED_MIRROR_CATALOG_URL,
-            PREFIXED_MIRROR_CATALOG_URL,
-            PREFIXED_MIRROR_CATALOG_URL,
-            PREFIXED_MIRROR_CATALOG_URL,
-            id="stored_prefixed_mirror_prefilled_and_kept",
-        ),
-        pytest.param(
-            None,
-            f"{PREFIXED_MIRROR_CATALOG_URL}/",
-            FW_URL,
-            PREFIXED_MIRROR_CATALOG_URL,
-            id="prefixed_trailing_slash_normalized",
-        ),
-    ],
-)
+@pytest.mark.usefixtures("mock_smlight_client")
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_flow(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    stored_catalog_url: str | None,
-    submitted_catalog_url: str | None,
-    expected_suggested: str,
-    expected_saved: str,
 ) -> None:
-    """Test reconfigure pre-fills catalog URL, persists it, and preserves credentials."""
+    """Test reconfigure flow completes successfully."""
     mock_config_entry.add_to_hass(hass)
-    if stored_catalog_url is not None:
-        hass.config_entries.async_update_entry(
-            mock_config_entry,
-            data={**mock_config_entry.data, CONF_CATALOG_URL: stored_catalog_url},
-        )
-    other_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Other SLZB",
-        data={CONF_HOST: "192.168.1.162"},
-        unique_id="aa:bb:cc:dd:ee:00",
-    )
-    other_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == SOURCE_RECONFIGURE
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_CATALOG_URL)
-        == expected_suggested
-    )
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_HOST) == MOCK_HOST
-    )
-
-    user_input = {CONF_HOST: MOCK_HOST}
-    if submitted_catalog_url is not None:
-        user_input[CONF_CATALOG_URL] = submitted_catalog_url
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input,
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data == {
-        CONF_HOST: MOCK_HOST,
-        CONF_USERNAME: MOCK_USERNAME,
-        CONF_PASSWORD: MOCK_PASSWORD,
-        CONF_CATALOG_URL: expected_saved,
-    }
-    assert mock_config_entry.unique_id == "aa:bb:cc:dd:ee:ff"
-    assert other_entry.data == {CONF_HOST: "192.168.1.162"}
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-@pytest.mark.parametrize(
-    "invalid_url",
-    [
-        pytest.param(
-            "http://slzb-mirror.example.com/services/api/slzb-06x-ota.php",
-            id="http_scheme",
-        ),
-        pytest.param(
-            "ftp://slzb-mirror.example.com/services/api/slzb-06x-ota.php",
-            id="ftp_scheme",
-        ),
-        pytest.param(
-            "https://user:pass@slzb-mirror.example.com/services/api/slzb-06x-ota.php",
-            id="embedded_credentials",
-        ),
-        pytest.param(
-            "https://user@slzb-mirror.example.com/services/api/slzb-06x-ota.php",
-            id="embedded_username",
-        ),
-        pytest.param(
-            "https:///services/api/slzb-06x-ota.php",
-            id="missing_host",
-        ),
-        pytest.param(
-            "https://slzb-mirror.example.com/other/path",
-            id="wrong_path",
-        ),
-        pytest.param(
-            "https://slzb-mirror.example.com/not-services/api/slzb-06x-ota.php",
-            id="suffix_without_slash_boundary",
-        ),
-        pytest.param(
-            "https://slzb-mirror.example.com/services/api/slzb-06x-ota.php?ch=0",
-            id="query_string",
-        ),
-        pytest.param(
-            "https://slzb-mirror.example.com/services/api/slzb-06x-ota.php#top",
-            id="fragment",
-        ),
-        pytest.param(
-            "https://slzb-mirror.example.com/../services/api/slzb-06x-ota.php",
-            id="path_traversal",
-        ),
-        pytest.param(
-            "https://ha.example.com/slzb/../mirror/services/api/slzb-06x-ota.php",
-            id="prefixed_path_traversal",
-        ),
-        pytest.param(
-            "https://ha.example.com/slzb/./mirror/services/api/slzb-06x-ota.php",
-            id="prefixed_dot_segment",
-        ),
-        pytest.param(
-            "https://ha.example.com/slzb/%2e%2e/mirror/services/api/slzb-06x-ota.php",
-            id="prefixed_encoded_traversal",
-        ),
-        pytest.param(
-            "https://ha.example.com/slzb%2fmirror/services/api/slzb-06x-ota.php",
-            id="prefixed_encoded_slash",
-        ),
-        pytest.param(
-            "https://ha.example.com/slzb//mirror/services/api/slzb-06x-ota.php",
-            id="prefixed_duplicate_separator",
-        ),
-        pytest.param(
-            "https://ha.example.com//services/api/slzb-06x-ota.php",
-            id="duplicate_separator_before_catalog",
-        ),
-        pytest.param(
-            "https://slzb-mirror.example.com:99999/services/api/slzb-06x-ota.php",
-            id="port_out_of_range",
-        ),
-        pytest.param(
-            "https://slzb-mirror.example.com:0/services/api/slzb-06x-ota.php",
-            id="port_zero",
-        ),
-        pytest.param("", id="empty"),
-        pytest.param("   ", id="whitespace_only"),
-        pytest.param("not-a-url", id="not_a_url"),
-        pytest.param(
-            "https://slzb mirror.example.com/services/api/slzb-06x-ota.php",
-            id="embedded_space",
-        ),
-    ],
-)
-async def test_reconfigure_invalid_catalog_url(
-    hass: HomeAssistant,
-    mock_smlight_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    invalid_url: str,
-) -> None:
-    """Test invalid catalog URLs are rejected before probing the device."""
-    mock_config_entry.add_to_hass(hass)
-    original_data = dict(mock_config_entry.data)
-
-    result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == SOURCE_RECONFIGURE
 
@@ -1004,20 +785,14 @@ async def test_reconfigure_invalid_catalog_url(
         result["flow_id"],
         {
             CONF_HOST: MOCK_HOST,
-            CONF_CATALOG_URL: invalid_url,
         },
     )
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == SOURCE_RECONFIGURE
-    assert result["errors"] == {CONF_CATALOG_URL: "invalid_catalog_url"}
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_CATALOG_URL)
-        == invalid_url
-    )
-    assert mock_config_entry.data == original_data
-    mock_smlight_client.check_auth_needed.assert_not_awaited()
-    mock_smlight_client.get_info.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_HOST] == MOCK_HOST
+    assert mock_config_entry.unique_id == "aa:bb:cc:dd:ee:ff"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
 @pytest.mark.parametrize(
@@ -1045,29 +820,22 @@ async def test_reconfigure_connect_error(
         result["flow_id"],
         {
             CONF_HOST: MOCK_HOST,
-            CONF_CATALOG_URL: MIRROR_CATALOG_URL,
         },
     )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == SOURCE_RECONFIGURE
     assert result["errors"] == {"base": "cannot_connect"}
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_CATALOG_URL)
-        == MIRROR_CATALOG_URL
-    )
 
     getattr(mock_smlight_client, mock_method).side_effect = original_side_effect
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
             CONF_HOST: MOCK_HOST,
-            CONF_CATALOG_URL: MIRROR_CATALOG_URL,
         },
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data[CONF_CATALOG_URL] == MIRROR_CATALOG_URL
 
 
 @pytest.mark.parametrize(
@@ -1127,7 +895,6 @@ async def test_reconfigure_auth_error(
         result["flow_id"],
         {
             CONF_HOST: MOCK_HOST,
-            CONF_CATALOG_URL: MIRROR_CATALOG_URL,
         },
     )
 
@@ -1150,7 +917,6 @@ async def test_reconfigure_auth_error(
         CONF_USERNAME: MOCK_USERNAME,
         CONF_PASSWORD: MOCK_PASSWORD,
         CONF_HOST: MOCK_HOST,
-        CONF_CATALOG_URL: MIRROR_CATALOG_URL,
     }
 
     assert mock_config_entry.unique_id == "aa:bb:cc:dd:ee:ff"

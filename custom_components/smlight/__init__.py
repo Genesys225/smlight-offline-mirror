@@ -1,7 +1,6 @@
 """SMLIGHT SLZB device integration."""
 
-from pysmlight import Api2, FirmwareCatalog
-from pysmlight.const import FW_URL
+from pysmlight import Api2
 
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
@@ -10,7 +9,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .bluetooth import async_setup_ble_scanner
-from .const import CONF_CATALOG_URL, DOMAIN
+from .const import DOMAIN
 from .coordinator import (
     SmConfigEntry,
     SmDataUpdateCoordinator,
@@ -40,12 +39,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: SmConfigEntry) -> None:
     """Set up SMLIGHT from a config entry."""
-    session = async_get_clientsession(hass)
-    client = Api2(host=entry.data[CONF_HOST], session=session)
-    client.catalog = FirmwareCatalog(
-        session=session,
-        base_url=entry.data.get(CONF_CATALOG_URL) or FW_URL,
-    )
+    client = Api2(host=entry.data[CONF_HOST], session=async_get_clientsession(hass))
 
     data_coordinator = SmDataUpdateCoordinator(hass, entry, client)
     firmware_coordinator = SmFirmwareUpdateCoordinator(hass, entry, client)

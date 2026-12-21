@@ -25,10 +25,6 @@ MOCK_HOST = "192.168.1.161"
 MOCK_HOSTNAME = "slzb-06p7.lan"
 MOCK_USERNAME = "test-user"
 MOCK_PASSWORD = "test-pass"
-MIRROR_CATALOG_URL = "https://slzb-mirror.example.com/services/api/slzb-06x-ota.php"
-PREFIXED_MIRROR_CATALOG_URL = (
-    "https://ha.example.com/slzb-mirror/services/api/slzb-06x-ota.php"
-)
 
 
 @pytest.fixture(autouse=True)

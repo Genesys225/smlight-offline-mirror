@@ -2,11 +2,10 @@
 
 from collections.abc import Mapping
 from typing import Any, override
-from urllib.parse import urlsplit, urlunsplit
 
 import probatio
 from pysmlight import Api2
-from pysmlight.const import FW_URL, Devices
+from pysmlight.const import Devices
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 
 from homeassistant.config_entries import (
@@ -24,31 +23,17 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
-    TextSelector,
-    TextSelectorConfig,
-    TextSelectorType,
 )
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .bluetooth import get_ble_scanner_mode
-from .const import CONF_BLE_SCANNER_MODE, CONF_CATALOG_URL, DOMAIN, BLEScannerMode
+from .const import CONF_BLE_SCANNER_MODE, DOMAIN, BLEScannerMode
 from .coordinator import SmConfigEntry
-
-CATALOG_PATH = "/services/api/slzb-06x-ota.php"
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_HOST): str,
-    }
-)
-
-STEP_RECONFIGURE_SCHEMA = probatio.Schema(
-    {
-        probatio.Required(CONF_HOST): str,
-        probatio.Optional(CONF_CATALOG_URL, default=FW_URL): TextSelector(
-            TextSelectorConfig(type=TextSelectorType.URL)
-        ),
     }
 )
 
@@ -79,51 +64,10 @@ BLE_SCANNER_SCHEMA = probatio.Schema(
 )
 
 
-def _normalize_catalog_url(value: str) -> str | None:
-    """Validate and normalize an HTTPS firmware catalog URL."""
-    candidate = value.strip()
-    if not candidate or any(char.isspace() for char in candidate):
-        return None
-
-    try:
-        parsed = urlsplit(candidate)
-        port = parsed.port
-    except ValueError:
-        return None
-    if port is not None and port < 1:
-        return None
-
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        return None
-
-    path = parsed.path.rstrip("/")
-    if not path.endswith(CATALOG_PATH):
-        return None
-
-    prefix = path[: -len(CATALOG_PATH)]
-    if any(
-        not segment or segment in {".", ".."} or "%" in segment or "\\" in segment
-        for segment in prefix.split("/")[1:]
-    ):
-        return None
-
-    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
-    netloc = f"{host}:{port}" if port is not None else host
-    return urlunsplit(("https", netloc, path, "", ""))
-
-
 class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for SMLIGHT Zigbee."""
 
     _host: str
-    _catalog_url: str
     _device_name: str
     client: Api2
 
@@ -183,7 +127,6 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
                             self._get_reconfigure_entry(),
                             data_updates={
                                 CONF_HOST: self._host,
-                                CONF_CATALOG_URL: self._catalog_url,
                                 **user_input,
                             },
                         )
@@ -297,16 +240,7 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
 
         if user_input is not None:
-            if catalog_url := _normalize_catalog_url(
-                user_input.get(CONF_CATALOG_URL) or ""
-            ):
-                user_input[CONF_CATALOG_URL] = catalog_url
-            else:
-                errors[CONF_CATALOG_URL] = "invalid_catalog_url"
-
-        if user_input is not None and not errors:
             self._host = user_input[CONF_HOST]
-            self._catalog_url = user_input[CONF_CATALOG_URL]
             self.client = Api2(self._host, session=async_get_clientsession(self.hass))
 
             check_input = {**entry.data, **user_input}
@@ -329,14 +263,10 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
                     data_updates=user_input,
                 )
 
-        suggested_values = user_input or {
-            **entry.data,
-            CONF_CATALOG_URL: entry.data.get(CONF_CATALOG_URL) or FW_URL,
-        }
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                STEP_RECONFIGURE_SCHEMA, suggested_values
+                STEP_USER_DATA_SCHEMA, user_input or entry.data
             ),
             errors=errors,
         )

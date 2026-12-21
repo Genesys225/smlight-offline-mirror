@@ -1,6 +1,6 @@
 {
-  "name": "SMLIGHT Offline Mirror",
+  "name": "SMLIGHT Direct Upload",
   "content_in_root": false,
-  "homeassistant": "2026.12.2",
+  "homeassistant": "2026.12.3",
   "render_readme": true
 }

@@ -10,7 +10,6 @@
         "error": {
             "cannot_connect": "Failed to connect",
             "invalid_auth": "Invalid authentication",
-            "invalid_catalog_url": "Enter a valid HTTPS catalog URL without embedded credentials.",
             "unknown": "Unexpected error"
         },
         "step": {
@@ -42,11 +41,9 @@
             },
             "reconfigure": {
                 "data": {
-                    "catalog_url": "Firmware catalog URL",
                     "host": "Host"
                 },
                 "data_description": {
-                    "catalog_url": "HTTPS endpoint of the SMLIGHT OTA catalog (defaults to the official SMLIGHT server; set the local mirror URL per device).",
                     "host": "The hostname or IP address of the SMLIGHT SLZB device"
                 },
                 "description": "Please enter the new hostname or IP address of the SMLIGHT device.",
@@ -179,11 +176,23 @@
         "cannot_connect_device": {
             "message": "An error occurred while connecting to the SMLIGHT device: {error}."
         },
+        "firmware_download_failed": {
+            "message": "Could not download the firmware for {device_name}: {error}."
+        },
+        "firmware_image_invalid": {
+            "message": "The downloaded firmware is not valid for {device_name}: {error}."
+        },
         "firmware_update_failed": {
             "message": "Firmware update failed for {device_name}."
         },
         "firmware_update_timeout": {
             "message": "Firmware update timed out for {device_name}."
+        },
+        "firmware_update_unhealthy": {
+            "message": "{device_name} has the new version, but not all of its radios are back."
+        },
+        "firmware_upload_rejected": {
+            "message": "{device_name} rejected the firmware: {error}."
         },
         "firmware_version_already_installed": {
             "message": "Firmware version {version} is already installed on {device_name}."
