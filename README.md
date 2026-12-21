@@ -30,6 +30,12 @@ Home Assistant then:
 
 If any step fails, the action reports why. Nothing is sent to the device before step 2 has passed.
 
+## Firmware channel
+
+Updates follow the channel selected on the device, under **Firmware update options** in its web interface: **Release**, **Dev**, or **Release + Dev**. The **Firmware channel** sensor shows that selection as Stable, Development, or Stable and development. Firmware that does not report a selection uses the channel of the installed version.
+
+**Release + Dev** also offers development builds, for the core and the radios. SLZB-OS can have it selected after an update from a version without this setting. Select **Release** to get stable versions only.
+
 ## What it does not do
 
 - **Radio firmware.** Zigbee, Thread and Z-Wave updates still use the device's own download, exactly as in Home Assistant.

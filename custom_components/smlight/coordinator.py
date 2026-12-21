@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from pysmlight import Api2, Info, Sensors
-from pysmlight.const import Settings, SettingsProp
+from pysmlight.const import FwChannel, Settings, SettingsProp
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 from pysmlight.models import AmbilightPayload, FirmwareList
 
@@ -69,6 +69,15 @@ def base_device_info(info: Info, host: str) -> DeviceInfo:
         model=info.model,
         sw_version=f"core: {info.sw_version} / zigbee: {info.zb_version}",
     )
+
+
+def update_channel(info: Info) -> FwChannel | None:
+    """Return the channel that firmware updates are offered from.
+
+    fw_channel only describes the installed core firmware. Older firmware does
+    not report the channel selected on the device.
+    """
+    return info.sel_fw_channel or info.fw_channel
 
 
 class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
@@ -234,7 +243,7 @@ class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
 
         esp_firmware: FirmwareList = []
         zb_firmware: list[FirmwareList] = []
-        channel = info.sel_fw_channel or info.fw_channel
+        channel = update_channel(info)
 
         try:
             esp_firmware = await self.client.get_firmware_version(

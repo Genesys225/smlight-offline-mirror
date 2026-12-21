@@ -118,6 +118,7 @@
             "firmware_channel": {
                 "name": "Firmware channel",
                 "state": {
+                    "any": "Stable and development",
                     "dev": "Development",
                     "release": "Stable"
                 }

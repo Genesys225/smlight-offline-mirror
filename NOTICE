@@ -18,10 +18,12 @@ Local modifications relative to upstream tag `2026.12.3`:
   verifies it and uploads it to the device.
 - Core firmware updates in `update.py` use it for devices that support it, and
   check the device after its restart (`strings.json`, `translations/en.json`).
+- The firmware channel sensor in `sensor.py` shows the channel that updates
+  are offered from, through `update_channel` in `coordinator.py`.
 - Added `version` and an override `issue_tracker` URL to `manifest.json`,
   preserving the upstream dependency pins.
-- Added `tests/components/smlight/test_direct_upload.py` and a fixture in
-  `test_update.py`.
+- Added `tests/components/smlight/test_direct_upload.py`, a fixture in
+  `test_update.py`, and a channel test in `test_sensor.py`.
 
 Upstream `codeowners` (`@tl-sl`) are credited for authorship of the original
 integration; please report issues with this override to this repository rather
