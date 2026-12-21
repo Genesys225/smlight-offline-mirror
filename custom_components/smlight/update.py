@@ -19,13 +19,26 @@ from homeassistant.components.update import (
 from homeassistant.const import CONF_HOST, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, FIRMWARE_UPDATE_TIMEOUT, ZWAVE_TYPES
 from .coordinator import SmConfigEntry, SmFirmwareUpdateCoordinator, SmFwData
+from .direct_upload import (
+    FirmwareDownloadError,
+    FirmwareImageError,
+    FirmwareUploadError,
+    async_download_firmware,
+    async_upload_firmware,
+    supports_direct_upload,
+)
 from .entity import SmEntity
 
 PARALLEL_UPDATES = 1
+
+# The vendor manual says to wait five minutes for the device to come back.
+DIRECT_REBOOT_TIMEOUT = 300
+DIRECT_POLL_INTERVAL = 2
 
 
 def zigbee_firmware_list(data: SmFwData, idx: int) -> FirmwareList:
@@ -267,6 +280,85 @@ class SmUpdateEntity(SmEntity, UpdateEntity):
             translation_placeholders={"device_name": str(self.name)},
         )
 
+    def _use_direct_upload(self) -> bool:
+        """Return if Home Assistant uploads the firmware instead of the device."""
+        info = self.coordinator.data.info
+        return self.entity_description is CORE_UPDATE_ENTITY and supports_direct_upload(
+            info.sw_version, info.legacy_api
+        )
+
+    @callback
+    def _upload_progress(self, percentage: int) -> None:
+        """Update install progress of a direct upload."""
+        self._attr_update_percentage = percentage
+        self.async_write_ha_state()
+
+    def _healthy_after_update(self, before: Info) -> bool:
+        """Return if the same device is back with every radio it had."""
+        after = self.coordinator.data.info
+        return (
+            after.MAC == before.MAC
+            and after.model == before.model
+            and [radio.zb_type for radio in after.radios]
+            == [radio.zb_type for radio in before.radios]
+        )
+
+    def _direct_upload_error(
+        self, translation_key: str, error: Exception
+    ) -> HomeAssistantError:
+        """Create an install error that tells why a direct upload failed."""
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders={
+                "device_name": str(self.coordinator.config_entry.title),
+                "error": str(error),
+            },
+        )
+
+    async def _async_install_direct(self, firmware: Firmware) -> None:
+        """Download core firmware here and upload it to the device."""
+        before = self.coordinator.data.info
+        try:
+            image = await async_download_firmware(
+                async_get_clientsession(self.hass),
+                firmware.link,
+                u_device=bool(before.u_device),
+            )
+            await self.coordinator.async_execute_command(
+                async_upload_firmware,
+                self.coordinator.client,
+                image,
+                self._upload_progress,
+            )
+        except FirmwareDownloadError as err:
+            raise self._direct_upload_error("firmware_download_failed", err) from err
+        except FirmwareImageError as err:
+            raise self._direct_upload_error("firmware_image_invalid", err) from err
+        except FirmwareUploadError as err:
+            raise self._direct_upload_error("firmware_upload_rejected", err) from err
+
+        self._attr_update_percentage = None
+        self.async_write_ha_state()
+        try:
+            async with asyncio.timeout(DIRECT_REBOOT_TIMEOUT):
+                while (
+                    self.installed_version != firmware.ver
+                    or not self._healthy_after_update(before)
+                ):
+                    await asyncio.sleep(DIRECT_POLL_INTERVAL)
+                    await self.coordinator.async_refresh()
+        except TimeoutError as err:
+            if self.installed_version == firmware.ver:
+                raise self._firmware_update_error("firmware_update_unhealthy") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="reboot_timeout",
+                translation_placeholders={
+                    "hostname": self.coordinator.config_entry.data[CONF_HOST],
+                },
+            ) from err
+
     @override
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
@@ -282,9 +374,13 @@ class SmUpdateEntity(SmEntity, UpdateEntity):
             self._attr_in_progress = True
             self._attr_update_percentage = None
             self._update_error = False
-            self.register_callbacks()
 
             try:
+                if self._use_direct_upload():
+                    await self._async_install_direct(firmware)
+                    return
+
+                self.register_callbacks()
                 accepted = await self.coordinator.async_execute_command(
                     self.coordinator.client.fw_update, firmware, self.idx
                 )

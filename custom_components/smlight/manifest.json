@@ -17,7 +17,7 @@
   "issue_tracker": "https://github.com/Genesys225/smlight-offline-mirror/issues",
   "quality_scale": "platinum",
   "requirements": ["pysmlight==0.6.3", "bleak-smlight==1.1.0"],
-  "version": "2026.12.2-mirror.2",
+  "version": "2026.12.3-direct.1",
   "zeroconf": [
     {
       "type": "_slzb-06._tcp.local."

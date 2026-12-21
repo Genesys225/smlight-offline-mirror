@@ -20,7 +20,6 @@ UPTIME_DEVIATION = timedelta(seconds=5)
 FIRMWARE_UPDATE_TIMEOUT = 600
 
 CONF_BLE_SCANNER_MODE = "ble_scanner_mode"
-CONF_CATALOG_URL = "catalog_url"
 
 
 class BLEScannerMode(StrEnum):

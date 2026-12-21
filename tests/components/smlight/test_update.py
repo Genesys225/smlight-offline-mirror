@@ -1,13 +1,13 @@
 """Tests for the SMLIGHT update platform."""
 
 import asyncio
+from collections.abc import Generator
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock, call, patch
-from urllib.parse import parse_qs
+from unittest.mock import MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pysmlight import Api2, Firmware, Info, Radio
-from pysmlight.const import FW_URL, Events as SmEvents
+from pysmlight import Firmware, Info, Radio
+from pysmlight.const import Events as SmEvents
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 from pysmlight.sse import MessageEvent
 import pytest
@@ -15,29 +15,19 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     async_load_json_object_fixture,
-    load_json_array_fixture,
-    load_json_object_fixture,
     snapshot_platform,
-)
-from pytest_homeassistant.test_util.aiohttp import (
-    AiohttpClientMocker,
-    AiohttpClientMockResponse,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
-from yarl import URL
 
-from homeassistant.components.smlight.const import (
-    CONF_CATALOG_URL,
-    DOMAIN,
-    SCAN_FIRMWARE_INTERVAL,
-)
+from homeassistant.components.smlight.const import DOMAIN, SCAN_FIRMWARE_INTERVAL
 from homeassistant.components.update import (
     ATTR_IN_PROGRESS,
     ATTR_INSTALLED_VERSION,
     ATTR_LATEST_VERSION,
     ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
     UpdateServiceArgument,
 )
@@ -60,12 +50,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import get_mock_event_function
-from .conftest import (
-    MIRROR_CATALOG_URL,
-    MOCK_HOST,
-    PREFIXED_MIRROR_CATALOG_URL,
-    setup_integration,
-)
+from .conftest import setup_integration
 
 pytestmark = [
     pytest.mark.usefixtures(
@@ -108,6 +93,16 @@ MOCK_FIRMWARE_NOTES = [
 MOCK_RADIO = Radio(chip_index=1, zb_channel=0, zb_type=0, zb_version="20240716")
 
 
+@pytest.fixture(autouse=True)
+def device_downloads_firmware() -> Generator[None]:
+    """Use the download by the device, test_direct_upload.py covers the upload."""
+    with patch(
+        "homeassistant.components.smlight.update.supports_direct_upload",
+        return_value=False,
+    ):
+        yield
+
+
 @pytest.fixture
 def platforms() -> list[Platform]:
     """Platforms, which should be loaded during the test."""
@@ -126,6 +121,63 @@ async def test_update_setup(
     await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "catalog_mode", "dev_firmware", "release_firmware"),
+    [
+        pytest.param(
+            "update.mock_title_core_firmware",
+            "esp32",
+            Firmware(ver="v2.8.0-dev", mode="ESP"),
+            Firmware(ver="v2.7.5", mode="ESP"),
+            id="core",
+        ),
+        pytest.param(
+            "update.mock_title_zigbee_firmware",
+            "zigbee",
+            Firmware(ver="20250202", mode="ZB"),
+            Firmware(ver="20250201", mode="ZB"),
+            id="zigbee",
+        ),
+    ],
+)
+async def test_firmware_catalog_channel_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    entity_id: str,
+    catalog_mode: str,
+    dev_firmware: Firmware,
+    release_firmware: Firmware,
+) -> None:
+    """Test the latest firmware version follows the device's channel on refresh."""
+    info = await async_load_json_object_fixture(hass, "info.json", DOMAIN)
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": "dev", "sel_fw_channel": None}
+    )
+    catalogs = {
+        ("dev", catalog_mode): [dev_firmware],
+        ("release", catalog_mode): [release_firmware],
+    }
+    mock_smlight_client.get_firmware_version.side_effect = (
+        lambda channel, *, mode="esp32", **kwargs: catalogs.get((channel, mode), [])
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    latest = UpdateEntityStateAttribute.LATEST_VERSION
+    assert hass.states.get(entity_id).attributes[latest] == dev_firmware.ver
+
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": "dev", "sel_fw_channel": "release"}
+    )
+    freezer.tick(SCAN_FIRMWARE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).attributes[latest] == release_firmware.ver
 
 
 @pytest.mark.parametrize("platforms", [[Platform.SENSOR, Platform.UPDATE]])
@@ -897,142 +949,6 @@ async def test_zwave_update_naming_mr10(
     state = hass.states.get("update.mock_title_z_wave_firmware")
     assert state is not None
     assert state.name == "Mock Title Z-Wave firmware"
-
-
-@patch("homeassistant.components.smlight.update.asyncio.sleep", return_value=None)
-@pytest.mark.parametrize("platforms", [[Platform.UPDATE]])
-@pytest.mark.parametrize(
-    ("catalog_url", "expected_origin", "expected_catalog_path"),
-    [
-        pytest.param(
-            None,
-            "https://updates.smlight.tech",
-            "/services/api/slzb-06x-ota.php",
-            id="stock_default",
-        ),
-        pytest.param(
-            MIRROR_CATALOG_URL,
-            "https://slzb-mirror.example.com",
-            "/services/api/slzb-06x-ota.php",
-            id="mirror_override",
-        ),
-        pytest.param(
-            PREFIXED_MIRROR_CATALOG_URL,
-            "https://ha.example.com",
-            "/slzb-mirror/services/api/slzb-06x-ota.php",
-            id="prefixed_mirror_override",
-        ),
-    ],
-)
-async def test_update_install_uses_configured_catalog(
-    mock_sleep: MagicMock,
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    mock_config_entry: MockConfigEntry,
-    catalog_url: str | None,
-    expected_origin: str,
-    expected_catalog_path: str,
-) -> None:
-    """Test real Api2 + FirmwareCatalog send catalog-specific fwUrl on install."""
-    info = load_json_object_fixture("info.json", DOMAIN)
-    info["fw_channel"] = "release"
-    sensors = load_json_object_fixture("sensors.json", DOMAIN)
-    zb_firmware = load_json_array_fixture("zb_firmware.json", DOMAIN)
-    firmwares = [
-        {
-            "ver": "v2.7.5",
-            "rev": "20240830",
-            "notes": "Bug fixes",
-            "dev": False,
-            "link": f"{expected_origin}/firmware/slzb06x/core/slzb-06-v2.7.5-ota.bin",
-        }
-    ]
-    base_catalog_url = catalog_url or FW_URL
-    fw_update_sent = asyncio.Event()
-
-    async def ha_info_response(
-        method: str, url: URL, data: str | None
-    ) -> AiohttpClientMockResponse:
-        return AiohttpClientMockResponse(method, url, json={"Info": info})
-
-    async def fw_update_response(
-        method: str, url: URL, data: str | None
-    ) -> AiohttpClientMockResponse:
-        fw_update_sent.set()
-        return AiohttpClientMockResponse(method, url, text="ok")
-
-    aioclient_mock.get(f"http://{MOCK_HOST}/api2", status=200)
-    aioclient_mock.get(f"http://{MOCK_HOST}/ha_info", side_effect=ha_info_response)
-    aioclient_mock.get(f"http://{MOCK_HOST}/ha_sensors", json={"Sensors": sensors})
-    aioclient_mock.get(f"{base_catalog_url}?type=ZB", json=zb_firmware)
-    aioclient_mock.get(f"{base_catalog_url}?type=ESP", json={"fw": firmwares})
-    aioclient_mock.post(f"http://{MOCK_HOST}/api2", side_effect=fw_update_response)
-
-    mock_config_entry.add_to_hass(hass)
-    if catalog_url is not None:
-        hass.config_entries.async_update_entry(
-            mock_config_entry,
-            data={**mock_config_entry.data, CONF_CATALOG_URL: catalog_url},
-        )
-
-    with (
-        patch("homeassistant.components.smlight.Api2", new=Api2),
-        patch("pysmlight.sse.sseClient.client", new=AsyncMock()),
-    ):
-        entry = await setup_integration(hass, mock_config_entry)
-
-        state = hass.states.get("update.mock_title_core_firmware")
-        assert state is not None
-        assert state.state == STATE_ON
-        assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.3.6"
-        assert state.attributes[ATTR_LATEST_VERSION] == "v2.7.5"
-
-        catalog_calls = [
-            url
-            for method, url, _, _ in aioclient_mock.mock_calls
-            if method == "GET" and url.host != MOCK_HOST
-        ]
-        assert len(catalog_calls) == 2
-        assert all(
-            call_url.origin() == URL(expected_origin)
-            and call_url.path == expected_catalog_path
-            for call_url in catalog_calls
-        )
-
-        install_task = hass.async_create_task(
-            hass.services.async_call(
-                UPDATE_DOMAIN,
-                UpdateService.INSTALL,
-                {TargetKey.ENTITY_ID: "update.mock_title_core_firmware"},
-                blocking=True,
-            )
-        )
-        await fw_update_sent.wait()
-
-        post_calls = [
-            (url, data)
-            for method, url, data, _ in aioclient_mock.mock_calls
-            if method == "POST"
-        ]
-        assert len(post_calls) == 1
-        post_url, post_data = post_calls[0]
-        assert post_url == URL(f"http://{MOCK_HOST}/api2")
-        assert parse_qs(post_data) == {
-            "action": ["8"],
-            "fwUrl": [
-                f"{expected_origin}/firmware/slzb06x/core/slzb-06-v2.7.5-ota.bin"
-            ],
-        }
-
-        info["sw_version"] = "v2.7.5"
-        client = entry.runtime_data.firmware.client
-        client.sse.callbacks[SmEvents.FW_UPD_done](MOCK_FIRMWARE_DONE)
-        await install_task
-
-    state = hass.states.get("update.mock_title_core_firmware")
-    assert state is not None
-    assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.7.5"
 
 
 @pytest.mark.parametrize(

@@ -2,20 +2,17 @@
 
 import asyncio
 from datetime import timedelta
-from unittest.mock import MagicMock, call, create_autospec, patch
+from unittest.mock import MagicMock, call
 
 from aiohttp import ClientResponseError, RequestInfo
 from freezegun.api import FrozenDateTimeFactory
-from pysmlight import Api2, Firmware, FirmwareCatalog, Info
-from pysmlight.const import FW_URL
+from pysmlight import Firmware, Info
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError, SmlightError
-from pysmlight.sse import sseClient
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smlight.const import (
-    CONF_CATALOG_URL,
     DOMAIN,
     SCAN_FIRMWARE_INTERVAL,
     SCAN_INTERVAL,
@@ -23,26 +20,18 @@ from homeassistant.components.smlight.const import (
 from homeassistant.components.update import ATTR_INSTALLED_VERSION
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    CONF_HOST,
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.issue_registry import IssueRegistry
 
-from .conftest import (
-    MIRROR_CATALOG_URL,
-    MOCK_PASSWORD,
-    MOCK_USERNAME,
-    setup_integration,
-)
+from .conftest import setup_integration
 
 pytestmark = [
     pytest.mark.usefixtures(
@@ -76,89 +65,6 @@ async def test_async_setup_entry(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
-
-
-@pytest.mark.parametrize("platforms", [[Platform.UPDATE]])
-@pytest.mark.parametrize(
-    ("catalog_url", "expected_base_url"),
-    [
-        pytest.param(None, FW_URL, id="default_stock"),
-        pytest.param("", FW_URL, id="empty_stock_fallback"),
-        pytest.param(FW_URL, FW_URL, id="explicit_stock"),
-        pytest.param(MIRROR_CATALOG_URL, MIRROR_CATALOG_URL, id="custom_mirror"),
-    ],
-)
-async def test_async_setup_entry_catalog_url(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_smlight_client: MagicMock,
-    catalog_url: str | None,
-    expected_base_url: str,
-) -> None:
-    """Test FirmwareCatalog injection defaults to stock FW_URL or uses override."""
-    mock_config_entry.add_to_hass(hass)
-    if catalog_url is not None:
-        hass.config_entries.async_update_entry(
-            mock_config_entry,
-            data={**mock_config_entry.data, CONF_CATALOG_URL: catalog_url},
-        )
-
-    entry = await setup_integration(hass, mock_config_entry)
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert isinstance(mock_smlight_client.catalog, FirmwareCatalog)
-    assert mock_smlight_client.catalog.base_url == expected_base_url
-    assert mock_smlight_client.catalog.session is async_get_clientsession(hass)
-
-
-@pytest.mark.parametrize("platforms", [[Platform.UPDATE]])
-async def test_async_setup_entry_catalog_multi_entry_isolation(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_smlight_client: MagicMock,
-) -> None:
-    """Test each config entry gets its own catalog without leaking overrides or auth."""
-    mirror_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Mirror SLZB",
-        data={CONF_HOST: "192.168.1.162", CONF_CATALOG_URL: MIRROR_CATALOG_URL},
-        unique_id="aa:bb:cc:dd:ee:01",
-    )
-    stock_client = create_autospec(Api2, instance=True)
-    stock_client.get_info.side_effect = mock_smlight_client.get_info.side_effect
-    stock_client.get_sensors.return_value = mock_smlight_client.get_sensors.return_value
-    stock_client.check_auth_needed.return_value = False
-    stock_client.authenticate.return_value = True
-    stock_client.sse = MagicMock(spec_set=sseClient)
-
-    with patch(
-        "homeassistant.components.smlight.Api2",
-        side_effect=[mock_smlight_client, stock_client],
-    ) as api_cls:
-        await setup_integration(hass, mirror_entry)
-        await setup_integration(hass, mock_config_entry)
-
-    assert mirror_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert api_cls.call_count == 2
-
-    mirror_catalog = mock_smlight_client.catalog
-    stock_catalog = stock_client.catalog
-    assert isinstance(mirror_catalog, FirmwareCatalog)
-    assert isinstance(stock_catalog, FirmwareCatalog)
-    assert mirror_catalog is not stock_catalog
-    assert mirror_catalog.base_url == MIRROR_CATALOG_URL
-    assert stock_catalog.base_url == FW_URL
-    assert mirror_catalog.session is api_cls.call_args_list[0].kwargs["session"]
-    assert stock_catalog.session is api_cls.call_args_list[1].kwargs["session"]
-
-    mock_smlight_client.authenticate.assert_not_awaited()
-    assert stock_client.authenticate.await_args_list == [
-        call(MOCK_USERNAME, MOCK_PASSWORD),
-        call(MOCK_USERNAME, MOCK_PASSWORD),
-    ]
-    assert CONF_CATALOG_URL not in mock_config_entry.data
-    assert mirror_entry.data[CONF_CATALOG_URL] == MIRROR_CATALOG_URL
 
 
 @pytest.mark.parametrize(
