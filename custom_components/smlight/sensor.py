@@ -21,7 +21,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import utcnow
 
 from .const import UPTIME_DEVIATION, ZWAVE_TYPES
-from .coordinator import SmConfigEntry, SmDataUpdateCoordinator
+from .coordinator import SmConfigEntry, SmDataUpdateCoordinator, update_channel
 from .entity import SmEntity
 
 PARALLEL_UPDATES = 0
@@ -53,8 +53,8 @@ INFO: list[SmInfoEntityDescription] = [
         key="firmware_channel",
         translation_key="firmware_channel",
         device_class=SensorDeviceClass.ENUM,
-        options=["dev", "release"],
-        value_fn=lambda x, idx: x.fw_channel,
+        options=["dev", "release", "any"],
+        value_fn=lambda x, idx: update_channel(x),
     ),
 ]
 

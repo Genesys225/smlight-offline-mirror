@@ -4,7 +4,11 @@ from unittest.mock import MagicMock
 
 from pysmlight import Info, Sensors
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_load_json_object_fixture,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
@@ -41,6 +45,43 @@ async def test_sensors(
     entry = await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SENSOR, Platform.UPDATE]])
+@pytest.mark.parametrize(
+    ("installed", "selected", "expected"),
+    [
+        pytest.param("release", "any", "any", id="any_on_release_build"),
+        pytest.param("dev", "release", "release", id="release_on_dev_build"),
+        pytest.param("release", "dev", "dev", id="dev_on_release_build"),
+        pytest.param("release", None, "release", id="older_firmware_release"),
+        pytest.param("dev", None, "dev", id="older_firmware_dev"),
+    ],
+)
+async def test_firmware_channel_matches_updates(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    installed: str,
+    selected: str | None,
+    expected: str,
+) -> None:
+    """Test the sensor shows the channel that the update entities use."""
+    info = await async_load_json_object_fixture(hass, "info.json", DOMAIN)
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": installed, "sel_fw_channel": selected}
+    )
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("sensor.mock_title_firmware_channel")
+    assert state
+    assert state.state == expected
+
+    calls = mock_smlight_client.get_firmware_version.call_args_list
+    assert {call.kwargs.get("mode") for call in calls} == {None, "zigbee"}
+    assert {call.args[0] for call in calls} == {expected}
 
 
 async def test_disabled_by_default_sensors(

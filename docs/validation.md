@@ -1,4 +1,4 @@
-# Validation of 2026.12.3-direct.1
+# Validation of 2026.12.3-direct.2
 
 Validated on 2026-12-21 against Home Assistant Core `2026.12.3` (`88cf139e2cae5a6b00e7c4ee747b0cf28178b572`) with `pysmlight==0.6.3`.
 
@@ -6,7 +6,7 @@ Validated on 2026-12-21 against Home Assistant Core `2026.12.3` (`88cf139e2cae5a
 
 | Check | Result |
 |---|---|
-| `pytest tests/components/smlight` | 208 passed, 44 snapshots, 100% line coverage |
+| `pytest tests/components/smlight` | 213 passed, 44 snapshots, 100% line coverage |
 | `ruff check`, `ruff format --check` | Passed |
 | `mypy` | No issues in 16 files |
 | `pylint` | Passed |
@@ -18,11 +18,13 @@ Validated on 2026-12-21 against Home Assistant Core `2026.12.3` (`88cf139e2cae5a
 - **Failures during the upload:** a rejected image, changed credentials, and an unreachable device.
 - **After the upload:** a restart that cuts off the answer, a device that keeps its old version, and a device that returns without its radios.
 
+`test_sensor.py` checks that the firmware channel sensor shows the channel used for the core and radio lookups, for each selection and for firmware that reports none.
+
 The stock Core tests also run, against the unchanged download by the device.
 
 ## Hardware check
 
-The download and upload code of this release reinstalled SLZB-OS 3.4.8 on an SLZB-MR5U that was already running 3.4.8.
+The download and upload code, unchanged since `2026.12.3-direct.1`, reinstalled SLZB-OS 3.4.8 on an SLZB-MR5U that was already running 3.4.8.
 
 | | |
 |---|---|
@@ -34,6 +36,8 @@ The download and upload code of this release reinstalled SLZB-OS 3.4.8 on an SLZ
 | Back and healthy | 64 seconds after the upload started |
 
 Version, identity, both radio firmware versions and the complete device configuration were unchanged. The Thread border router returned to the same Thread partition.
+
+The channel fix of `2026.12.3-direct.2` has not run in a live Home Assistant. With `2026.12.3-direct.1` installed, changing an SLZB-MR5U from **Release + Dev** to **Release** removed the offer of a development radio build.
 
 ## Not checked on hardware
 

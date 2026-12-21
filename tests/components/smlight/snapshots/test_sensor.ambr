@@ -235,6 +235,7 @@
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'dev',
         'release',
+        'any',
       ]),
     }),
     'config_entry_id': <ANY>,
@@ -275,6 +276,7 @@
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'dev',
         'release',
+        'any',
       ]),
     }),
     'context': <ANY>,
